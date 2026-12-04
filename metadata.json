@@ -1,0 +1,6 @@
+{
+  "name": "SmartX Cinema",
+  "description": "Local wireless video-sharing and synchronized playback cinema host for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

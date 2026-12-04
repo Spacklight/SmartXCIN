@@ -1,0 +1,82 @@
+package com.smartx.cinema.synchronization
+
+enum class VideoPlatform {
+  YOUTUBE,
+  FACEBOOK,
+}
+
+data class VideoMedia(
+  val platform: VideoPlatform,
+  val originalUrl: String,
+  val videoId: String,
+  val embedUrl: String,
+  val title: String,
+  val compatibilityWarning: String? = null,
+)
+
+enum class SyncEventType {
+  VIDEO_LOADED,
+  VIDEO_CHANGED,
+  PLAY,
+  PAUSE,
+  SEEK,
+  VOLUME_CHANGED,
+  PLAYBACK_POSITION,
+  SESSION_ENDED,
+}
+
+enum class PlayerStatus {
+  IDLE,
+  LOADING,
+  READY,
+  PLAYING,
+  PAUSED,
+  BUFFERING,
+  ENDED,
+  ERROR,
+}
+
+data class SyncMessage(
+  val type: SyncEventType,
+  val platform: VideoPlatform? = null,
+  val videoId: String = "",
+  val embedUrl: String = "",
+  val title: String = "",
+  val positionSec: Double = 0.0,
+  val durationSec: Double = 0.0,
+  val isPlaying: Boolean = false,
+  val volume: Int = 100,
+  val muted: Boolean = false,
+  val warning: String? = null,
+  val timestampMs: Long = System.currentTimeMillis(),
+) {
+  fun toJson(): String {
+    return CinemaJson.obj(
+      "type" to type.name,
+      "platform" to (platform?.name ?: ""),
+      "videoId" to videoId,
+      "embedUrl" to embedUrl,
+      "title" to title,
+      "positionSec" to positionSec,
+      "durationSec" to durationSec,
+      "isPlaying" to isPlaying,
+      "volume" to volume,
+      "muted" to muted,
+      "warning" to (warning ?: ""),
+      "timestampMs" to timestampMs,
+    )
+  }
+}
+
+data class HostPlaybackState(
+  val currentVideo: VideoMedia? = null,
+  val status: PlayerStatus = PlayerStatus.IDLE,
+  val positionSec: Double = 0.0,
+  val durationSec: Double = 0.0,
+  val volume: Int = 100,
+  val isMuted: Boolean = false,
+  val errorMessage: String? = null,
+) {
+  val isPlaying: Boolean
+    get() = status == PlayerStatus.PLAYING
+}

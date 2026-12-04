@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">SmartX Cinema</string>
+    <string name="tagline">Private Wireless Screening</string>
+    <string name="nav_dashboard">Home</string>
+    <string name="nav_sources">Videos</string>
+    <string name="nav_player">Player</string>
+    <string name="nav_connections">Connect</string>
+    <string name="server_running">Server Active</string>
+    <string name="server_stopped">Server Offline</string>
+    <string name="server_starting">Starting Server…</string>
+    <string name="start_server">Start Server</string>
+    <string name="stop_server">Stop Server</string>
+    <string name="open_player">Open Video Player</string>
+    <string name="manage_connections">Connection Management</string>
+    <string name="copy_url">Copy URL</string>
+    <string name="copied_to_clipboard">Copied to clipboard</string>
+    <string name="disconnect_viewer">Disconnect Viewer</string>
+    <string name="regenerate_credentials">New QR &amp; PIN</string>
+    <string name="notification_channel_name">SmartX Cinema Host</string>
+    <string name="notification_channel_desc">Keeps your local wireless cinema server active in the background.</string>
+    <string name="notification_title">SmartX Cinema Host Active</string>
+</resources>
