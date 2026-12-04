@@ -165,13 +165,24 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun submitFacebookUrl(onLoaded: () -> Unit) {
-    when (val res = VideoUrlParser.parseFacebookUrl(formState.value.facebookUrlInput)) {
-      is VideoParseResult.Valid -> {
-        loadMedia(res.media)
-        onLoaded()
-      }
+    val raw = formState.value.facebookUrlInput
+    when (val initial = VideoUrlParser.parseFacebookUrl(raw)) {
       is VideoParseResult.Invalid -> {
-        formState.update { it.copy(urlErrorMessage = res.message) }
+        formState.update { it.copy(urlErrorMessage = initial.message) }
+      }
+      is VideoParseResult.Valid -> {
+        viewModelScope.launch {
+          val canonicalUrl = VideoUrlParser.resolveFacebookCanonicalUrl(raw)
+          val resolved = VideoUrlParser.parseFacebookUrl(canonicalUrl)
+          val media = (resolved as? VideoParseResult.Valid)?.media ?: initial.media
+          val blockedReason = VideoUrlParser.checkFacebookEmbedAvailability(media.embedUrl)
+          if (blockedReason != null) {
+            formState.update { it.copy(urlErrorMessage = blockedReason) }
+          } else {
+            loadMedia(media)
+            onLoaded()
+          }
+        }
       }
     }
   }

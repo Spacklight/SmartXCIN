@@ -2,9 +2,13 @@ package com.smartx.cinema.player
 
 import com.smartx.cinema.synchronization.VideoMedia
 import com.smartx.cinema.synchronization.VideoPlatform
+import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 sealed interface VideoParseResult {
   data class Valid(val media: VideoMedia) : VideoParseResult
@@ -158,13 +162,122 @@ object VideoUrlParser {
     )
   }
 
+  suspend fun resolveFacebookCanonicalUrl(rawInput: String): String =
+    withContext(Dispatchers.IO) {
+      val initial =
+        if (rawInput.trim().startsWith("http://") || rawInput.trim().startsWith("https://")) {
+          rawInput.trim()
+        } else {
+          "https://${rawInput.trim()}"
+        }
+      var current = initial
+      try {
+        val uri = URI(current)
+        val host = uri.host?.lowercase() ?: return@withContext current
+        val needsResolve =
+          host == "fb.watch" ||
+            (uri.path ?: "").contains("/share/v/") ||
+            (uri.path ?: "").contains("/share/r/")
+        if (!needsResolve) return@withContext current
+
+        repeat(5) {
+          val parsed = URI(current)
+          val parsedHost = parsed.host?.lowercase() ?: return@withContext current
+          if (parsed.scheme?.lowercase() != "https" || parsedHost !in FACEBOOK_HOSTS) {
+            return@withContext initial
+          }
+          val conn =
+            (URL(current).openConnection() as HttpURLConnection).apply {
+              instanceFollowRedirects = false
+              requestMethod = "GET"
+              connectTimeout = 4000
+              readTimeout = 4000
+              setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36",
+              )
+            }
+          val code = conn.responseCode
+          val location = conn.getHeaderField("Location")
+          conn.disconnect()
+          if (code in 300..399 && !location.isNullOrBlank()) {
+            val nextUri = parsed.resolve(location)
+            val nextHost = nextUri.host?.lowercase() ?: return@withContext current
+            if (nextUri.scheme?.lowercase() == "https" && nextHost in FACEBOOK_HOSTS) {
+              current = nextUri.toString().substringBefore("#")
+            } else {
+              return@withContext current
+            }
+          } else {
+            return@withContext current
+          }
+        }
+      } catch (_: Exception) {
+        return@withContext initial
+      }
+      current
+    }
+
+  suspend fun checkFacebookEmbedAvailability(embedUrl: String): String? =
+    withContext(Dispatchers.IO) {
+      try {
+        val parsed = URI(embedUrl)
+        val host = parsed.host?.lowercase() ?: return@withContext null
+        if (parsed.scheme?.lowercase() != "https" || host !in FACEBOOK_HOSTS) {
+          return@withContext null
+        }
+        val conn =
+          (URL(embedUrl).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            requestMethod = "GET"
+            connectTimeout = 4000
+            readTimeout = 4000
+            setRequestProperty(
+              "User-Agent",
+              "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36",
+            )
+            setRequestProperty("Referer", "https://www.facebook.com/")
+          }
+        val code = conn.responseCode
+        val xFrameOptions = conn.getHeaderField("X-Frame-Options")
+        val csp = conn.getHeaderField("Content-Security-Policy")
+        conn.disconnect()
+        evaluateFacebookEmbedHeaders(code, xFrameOptions, csp)
+      } catch (_: Exception) {
+        null
+      }
+    }
+
+  internal fun evaluateFacebookEmbedHeaders(
+    statusCode: Int,
+    xFrameOptions: String?,
+    contentSecurityPolicy: String?,
+  ): String? {
+    if (statusCode >= 400) {
+      return "Facebook refused to load this video embed (HTTP $statusCode). Make sure the video is public."
+    }
+    val xfo = xFrameOptions?.trim()?.uppercase()
+    if (xfo == "DENY" || xfo == "SAMEORIGIN") {
+      return "Facebook blocked embedding for this video (X-Frame-Options: $xfo). Only public videos with creator embedding enabled can play in an embed."
+    }
+    val cspLower = contentSecurityPolicy?.lowercase() ?: ""
+    val frameAncestorsMatch = Regex("frame-ancestors\\s+([^;]+)").find(cspLower)
+    if (frameAncestorsMatch != null) {
+      val directive = frameAncestorsMatch.groupValues[1].trim()
+      if (directive == "'none'" || directive == "'self'") {
+        return "Facebook blocked cross-site embedding for this video (frame-ancestors policy). Only public embeddable videos are supported."
+      }
+    }
+    return null
+  }
+
   fun mapYouTubeErrorCode(code: Int): String {
     return when (code) {
       2 -> "Invalid YouTube video ID or playback parameter."
       5 -> "HTML5 video player error. Check network connectivity or retry."
       100 -> "This YouTube video was removed, is private, or does not exist."
-      101, 150 ->
-        "Embedding is disabled by the video owner or restricted due to age/copyright policy. SmartX Cinema respects platform embed rules."
+      101, 150, 152, 153 ->
+        "Embedding is restricted or disabled by the video owner / origin policy (Error $code). Try another public embeddable video."
       else -> "YouTube playback unavailable (Error $code). The video may be region-restricted or require sign-in."
     }
   }

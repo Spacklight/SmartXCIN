@@ -64,7 +64,24 @@ class VideoUrlParserTest {
 
   @Test
   fun `maps youtube embed restriction error codes clearly`() {
-    val msg = VideoUrlParser.mapYouTubeErrorCode(150)
-    assertTrue(msg.contains("disabled", ignoreCase = true))
+    val msg150 = VideoUrlParser.mapYouTubeErrorCode(150)
+    val msg153 = VideoUrlParser.mapYouTubeErrorCode(153)
+    assertTrue(msg150.contains("disabled", ignoreCase = true))
+    assertTrue(msg153.contains("153", ignoreCase = true))
+  }
+
+  @Test
+  fun `detects blocked facebook embed framing headers`() {
+    val blockedXfo = VideoUrlParser.evaluateFacebookEmbedHeaders(200, "DENY", null)
+    assertNotNull(blockedXfo)
+    assertTrue(blockedXfo!!.contains("X-Frame-Options", ignoreCase = true))
+
+    val blockedCsp =
+      VideoUrlParser.evaluateFacebookEmbedHeaders(200, null, "frame-ancestors 'none'")
+    assertNotNull(blockedCsp)
+
+    val allowed =
+      VideoUrlParser.evaluateFacebookEmbedHeaders(200, null, "frame-ancestors https: *")
+    assertEquals(null, allowed)
   }
 }

@@ -85,7 +85,6 @@ class SyncCoordinator {
         durationSec = durationSec.coerceAtLeast(0.0),
         errorMessage = null,
       )
-    emitSync(SyncEventType.VIDEO_LOADED)
   }
 
   fun onPlayerProgress(positionSec: Double, durationSec: Double) {
@@ -96,7 +95,7 @@ class SyncCoordinator {
         durationSec = if (durationSec > 0.0) durationSec else current.durationSec,
       )
     val now = System.currentTimeMillis()
-    if (current.isPlaying && now - lastHeartbeatAtMs >= 2_000L) {
+    if (current.isPlaying && now - lastHeartbeatAtMs >= 4_000L) {
       lastHeartbeatAtMs = now
       emitSync(SyncEventType.PLAYBACK_POSITION)
     }
@@ -131,6 +130,7 @@ class SyncCoordinator {
       type = SyncEventType.VIDEO_LOADED,
       platform = video.platform,
       videoId = video.videoId,
+      originalUrl = video.originalUrl,
       embedUrl = video.embedUrl,
       title = video.title,
       positionSec = state.positionSec,
@@ -151,6 +151,7 @@ class SyncCoordinator {
         type = type,
         platform = video?.platform,
         videoId = video?.videoId ?: "",
+        originalUrl = video?.originalUrl ?: "",
         embedUrl = video?.embedUrl ?: "",
         title = video?.title ?: "",
         positionSec = state.positionSec,

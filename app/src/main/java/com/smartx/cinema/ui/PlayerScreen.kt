@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
@@ -36,12 +37,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +89,18 @@ fun PlayerScreen(
 ) {
   val playback = uiState.playbackState
   val video = playback.currentVideo
+  val uriHandler = LocalUriHandler.current
+
+  val sharedPlayerContent = remember(playerController, syncCoordinator) {
+    movableContentOf { currentVideo: com.smartx.cinema.synchronization.VideoMedia? ->
+      HostVideoWebView(
+        video = currentVideo,
+        controller = playerController,
+        syncCoordinator = syncCoordinator,
+        modifier = Modifier.fillMaxSize(),
+      )
+    }
+  }
 
   BackHandler(enabled = uiState.isPlayerFullscreen) {
     onSetFullscreen(false)
@@ -92,12 +108,7 @@ fun PlayerScreen(
 
   if (uiState.isPlayerFullscreen && video != null) {
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-      HostVideoWebView(
-        video = video,
-        controller = playerController,
-        syncCoordinator = syncCoordinator,
-        modifier = Modifier.fillMaxSize(),
-      )
+      sharedPlayerContent(video)
 
       Row(
         modifier =
@@ -212,23 +223,28 @@ fun PlayerScreen(
               .clip(RoundedCornerShape(20.dp))
               .background(CinemaBgPrimary)
         ) {
-          HostVideoWebView(
-            video = video,
-            controller = playerController,
-            syncCoordinator = syncCoordinator,
-            modifier = Modifier.fillMaxSize(),
-          )
+          sharedPlayerContent(video)
         }
 
         // Error or Compatibility Banner
         playback.errorMessage?.let { err ->
           CinemaSurfaceCard(containerColor = CinemaErrorContainer) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Icon(Icons.Filled.Warning, contentDescription = null, tint = CinemaError)
-              Text(text = err, style = MaterialTheme.typography.bodyMedium, color = CinemaError)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = CinemaError)
+                Text(text = err, style = MaterialTheme.typography.bodyMedium, color = CinemaError)
+              }
+              OutlinedButton(
+                onClick = { runCatching { uriHandler.openUri(video.originalUrl) } },
+                modifier = Modifier.height(48.dp).testTag("open_external_video_button"),
+              ) {
+                Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = CinemaError)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Open Original Link in Browser", color = CinemaError)
+              }
             }
           }
         }
