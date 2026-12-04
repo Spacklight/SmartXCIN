@@ -61,7 +61,7 @@ jobs:
           fi
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.3.1"
 
@@ -79,6 +79,14 @@ jobs:
 
       - name: Run unit and Robolectric tests
         run: $GRADLE_CMD :app:testDebugUnitTest --no-daemon
+
+      - name: Upload test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
 
       - name: Run Android Lint
         run: $GRADLE_CMD :app:lintDebug --no-daemon
