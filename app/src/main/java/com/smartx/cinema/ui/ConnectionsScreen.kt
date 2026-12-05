@@ -344,7 +344,7 @@ fun ConnectionsScreen(
             "1. Connect the Viewer phone/tablet/PC to this device's Hotspot or the same Wi-Fi network.\n" +
               "2. Open a browser (Chrome, Edge, Safari) and enter the Local Viewer Address above.\n" +
               "3. Press CONNECT / WATCH, then scan the QR code or enter the 6-digit PIN.\n" +
-              "4. Confirm Full-Screen Mode on the Viewer for an unobstructed cinema view.",
+              "4. Confirm Full-Screen Mode on the Viewer and start Stream Live on the Host to watch real-time video & audio via WebRTC.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurface,
         )

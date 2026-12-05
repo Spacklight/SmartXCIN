@@ -1,7 +1,10 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -57,6 +60,7 @@ import com.example.ui.theme.CinemaCard
 import com.example.ui.theme.CinemaTextPrimary
 import com.example.ui.theme.CinemaTextSecondary
 import com.example.ui.theme.SmartXCinemaTheme
+import com.smartx.cinema.player.CinemaStageActivity
 import com.smartx.cinema.ui.CinemaViewModel
 import com.smartx.cinema.ui.ConnectionsScreen
 import com.smartx.cinema.ui.DashboardScreen
@@ -130,6 +134,44 @@ fun SmartXCinemaRoot(
       }
     } else {
       viewModel.startServer()
+    }
+  }
+
+  val mediaProjectionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      val data = result.data
+      if (result.resultCode == Activity.RESULT_OK && data != null) {
+        viewModel.startLiveStream(data)
+        CinemaStageActivity.launch(context)
+      } else {
+        viewModel.onMediaProjectionCancelled()
+      }
+    }
+
+  val launchMediaProjectionPrompt: () -> Unit = {
+    val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+  }
+
+  val audioPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+      // Launch MediaProjection dialog whether audio permission was granted or denied;
+      // PlaybackAudioCaptureController falls back cleanly to video-only if denied.
+      launchMediaProjectionPrompt()
+    }
+
+  val startLiveStreamWithPermissions: () -> Unit = {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val hasAudio =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+          PackageManager.PERMISSION_GRANTED
+      if (hasAudio) {
+        launchMediaProjectionPrompt()
+      } else {
+        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+      }
+    } else {
+      launchMediaProjectionPrompt()
     }
   }
 
@@ -229,6 +271,9 @@ fun SmartXCinemaRoot(
                 onOpenSources = { navigateSingleTop(CinemaRoutes.ROUTE_SOURCES) },
                 onRefreshNetwork = viewModel::refreshNetwork,
                 onDisconnectViewer = viewModel::disconnectViewer,
+                onStartLiveStream = startLiveStreamWithPermissions,
+                onStopLiveStream = viewModel::stopLiveStream,
+                onOpenStage = { CinemaStageActivity.launch(context) },
               )
             }
 
@@ -269,6 +314,10 @@ fun SmartXCinemaRoot(
                 onRetryFacebook = viewModel::retryFacebookPlayback,
                 onSwitchDirectFacebook = viewModel::switchToDirectFacebookPlayback,
                 onOpenSources = { navigateSingleTop(CinemaRoutes.ROUTE_SOURCES) },
+                onStartLiveStream = startLiveStreamWithPermissions,
+                onStopLiveStream = viewModel::stopLiveStream,
+                onReconnectLiveStream = viewModel::reconnectLiveStream,
+                onOpenStage = { CinemaStageActivity.launch(context) },
               )
             }
 

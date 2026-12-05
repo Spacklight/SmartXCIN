@@ -74,11 +74,15 @@ fun DashboardScreen(
   onOpenSources: () -> Unit,
   onRefreshNetwork: () -> Unit,
   onDisconnectViewer: () -> Unit,
+  onStartLiveStream: () -> Unit = {},
+  onStopLiveStream: () -> Unit = {},
+  onOpenStage: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val isRunning = uiState.serverStatus is ServerStatus.Running
   val isStarting = uiState.serverStatus is ServerStatus.Starting
+  val streamActive = uiState.liveStreamState.isActive
 
   Column(
     modifier =
@@ -264,6 +268,40 @@ fun DashboardScreen(
             Icon(Icons.Filled.CastConnected, contentDescription = null)
             Spacer(modifier = Modifier.size(6.dp))
             Text("Connections", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+
+        if (uiState.playbackState.currentVideo != null || streamActive) {
+          Spacer(modifier = Modifier.height(10.dp))
+          if (streamActive) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Button(
+                onClick = onOpenStage,
+                modifier = Modifier.weight(1f).height(48.dp).testTag("dashboard_open_stage_button"),
+                colors = ButtonDefaults.buttonColors(containerColor = CinemaAccent),
+              ) {
+                Text("Open Stage", maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+              OutlinedButton(
+                onClick = onStopLiveStream,
+                modifier = Modifier.weight(1f).height(48.dp).testTag("dashboard_stop_stream_button"),
+              ) {
+                Text("Stop Stream", color = CinemaError, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+            }
+          } else {
+            Button(
+              onClick = onStartLiveStream,
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("dashboard_start_stream_button"),
+              colors = ButtonDefaults.buttonColors(containerColor = CinemaAccent),
+            ) {
+              Icon(Icons.Filled.PlayArrow, contentDescription = null)
+              Spacer(modifier = Modifier.size(6.dp))
+              Text("Stream Live to Viewer (WebRTC)")
+            }
           }
         }
       }

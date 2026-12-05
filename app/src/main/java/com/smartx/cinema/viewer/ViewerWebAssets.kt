@@ -7,7 +7,7 @@ object ViewerWebAssets {
     {
       "name": "SmartX Cinema Viewer",
       "short_name": "SmartX Cinema",
-      "description": "Local wireless cinema viewer",
+      "description": "Local wireless WebRTC cinema viewer",
       "start_url": "/",
       "display": "standalone",
       "orientation": "landscape",
@@ -39,6 +39,7 @@ object ViewerWebAssets {
       --accent: #6366F1;
       --accent-hover: #818CF8;
       --success: #22C55E;
+      --warning: #F59E0B;
       --error: #EF4444;
       --border: rgba(255, 255, 255, 0.08);
     }
@@ -128,6 +129,7 @@ object ViewerWebAssets {
       box-shadow: 0 0 10px var(--success);
     }
 
+    .dot.warn { background: var(--warning); box-shadow: 0 0 10px var(--warning); }
     .dot.busy { background: var(--error); box-shadow: 0 0 10px var(--error); }
 
     h1 {
@@ -293,22 +295,26 @@ object ViewerWebAssets {
       overflow: hidden;
     }
 
-    #yt-player-host, #fb-player-host {
+    #webrtc-player-host {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       display: none;
-      background: #090909;
+      align-items: center;
+      justify-content: center;
+      background: #000000;
     }
 
-    #yt-player-host.active, #fb-player-host.active { display: flex; align-items: center; justify-content: center; }
+    #webrtc-player-host.active { display: flex; }
 
-    #yt-player-host iframe, #fb-player-host iframe {
-      width: 100% !important;
-      height: 100% !important;
-      border: 0 !important;
-      background: #090909 !important;
+    #webrtc-video {
+      width: 100%;
+      height: 100%;
+      max-width: 100vw;
+      max-height: 100dvh;
+      object-fit: contain;
+      background: #000000;
     }
 
     #waiting-overlay {
@@ -320,7 +326,7 @@ object ViewerWebAssets {
       justify-content: center;
       text-align: center;
       padding: 28px;
-      background: #090909;
+      background: radial-gradient(circle at 50% 25%, rgba(99, 102, 241, 0.14), transparent 60%), #090909;
       z-index: 4;
     }
 
@@ -332,7 +338,7 @@ object ViewerWebAssets {
       display: none;
       align-items: center;
       justify-content: center;
-      background: rgba(9, 9, 9, 0.55);
+      background: rgba(9, 9, 9, 0.52);
       z-index: 8;
     }
 
@@ -356,10 +362,13 @@ object ViewerWebAssets {
       left: 50%;
       transform: translateX(-50%);
       display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      max-width: 94vw;
       padding: 8px 14px;
-      background: rgba(24, 24, 24, 0.85);
+      background: rgba(24, 24, 24, 0.86);
       backdrop-filter: blur(10px);
       border: 1px solid rgba(255, 255, 255, 0.12);
       border-radius: 999px;
@@ -367,7 +376,7 @@ object ViewerWebAssets {
       transition: opacity 0.25s ease;
     }
 
-    #hud.hidden { opacity: 0.28; }
+    #hud.hidden { opacity: 0.22; }
 
     .hud-btn {
       min-height: 36px;
@@ -389,7 +398,7 @@ object ViewerWebAssets {
       max-width: 92vw;
       padding: 8px 14px;
       border-radius: 12px;
-      background: rgba(24, 24, 24, 0.9);
+      background: rgba(24, 24, 24, 0.92);
       border: 1px solid rgba(99, 102, 241, 0.4);
       color: #E0E7FF;
       font-size: 12px;
@@ -435,7 +444,7 @@ object ViewerWebAssets {
         </div>
         <div>
           <div class="brand-title">SmartX Cinema</div>
-          <div class="brand-sub">Private Wireless Screening</div>
+          <div class="brand-sub">Live Wireless WebRTC Cinema</div>
         </div>
       </div>
 
@@ -444,9 +453,9 @@ object ViewerWebAssets {
         <span id="host-status-text">Checking host availability…</span>
       </div>
 
-      <h1>Ready for synchronized cinema playback</h1>
+      <h1>Watch live directly from the Host</h1>
       <p class="lead">
-        Connect directly to the Host device over your local Wi-Fi or Hotspot. No app installation required.
+        Connect directly to the Host device over your local Wi-Fi or Hotspot. Live video and audio stream directly from Host via WebRTC with zero app install required.
       </p>
 
       <div id="welcome-error" class="error-box"></div>
@@ -518,17 +527,17 @@ object ViewerWebAssets {
     </div>
   </section>
 
-  <!-- Screen 3: Video Cinema Stage -->
+  <!-- Screen 3: WebRTC Cinema Stage -->
   <section id="screen-player" class="screen">
     <div id="stage">
-      <div id="fb-root"></div>
-      <div id="yt-player-host"><div id="yt-iframe-target"></div></div>
-      <div id="fb-player-host"></div>
+      <div id="webrtc-player-host">
+        <video id="webrtc-video" autoplay playsinline muted></video>
+      </div>
 
       <div id="compat-banner"></div>
 
       <div id="tap-play-overlay">
-        <button id="tap-play-btn" type="button">Tap to Start &amp; Unmute Video</button>
+        <button id="tap-play-btn" type="button">Tap to Start &amp; Unmute Stream</button>
       </div>
 
       <div id="waiting-overlay">
@@ -538,23 +547,19 @@ object ViewerWebAssets {
           </svg>
         </div>
         <h1 id="waiting-title" style="font-size:22px;">Connected to SmartX Cinema</h1>
-        <p id="waiting-subtitle" class="lead" style="max-width:380px; margin-bottom:16px;">
-          Waiting for the Host to load a YouTube or Facebook video…
+        <p id="waiting-subtitle" class="lead" style="max-width:400px; margin-bottom:20px;">
+          Waiting for the Host to start Live WebRTC Streaming…
         </p>
-        <a id="waiting-external-link"
-           class="btn btn-primary"
-           href="#"
-           target="_blank"
-           rel="noopener noreferrer"
-           style="display:none; max-width:280px; text-decoration:none;">
-          Open Video in Browser
-        </a>
+        <button id="btn-waiting-reconnect" class="btn btn-primary" type="button" style="display:none; max-width:240px;">
+          Reconnect Stream
+        </button>
       </div>
 
       <div id="hud">
         <span class="dot" id="ws-dot"></span>
-        <span id="ws-label" style="font-size:12px; color:#A1A1AA;">Synced</span>
+        <span id="ws-label" style="font-size:12px; color:#A1A1AA;">Connected</span>
         <button id="btn-toggle-mute" class="hud-btn" type="button">Tap to Unmute</button>
+        <button id="btn-hud-reconnect" class="hud-btn" type="button" style="display:none;">Reconnect</button>
         <button id="btn-toggle-fs" class="hud-btn" type="button">Full Screen</button>
       </div>
     </div>
@@ -563,9 +568,9 @@ object ViewerWebAssets {
   <!-- Post-Auth Fullscreen Confirmation Modal -->
   <div id="fullscreen-modal" class="modal-backdrop" role="dialog" aria-modal="true">
     <div class="card">
-      <h1 style="font-size:21px;">Would you like to watch this video in full-screen mode?</h1>
+      <h1 style="font-size:21px;">Would you like to watch this live stream in full-screen mode?</h1>
       <p class="lead" style="margin-bottom:20px;">
-        Full-screen mode hides browser distractions and locks landscape orientation where your browser supports it.
+        Full-screen mode hides browser distractions and unlocks sound playback for the live WebRTC cinema feed.
       </p>
       <div class="stack">
         <button id="btn-fs-yes" class="btn btn-primary" type="button">Yes, Watch Full Screen</button>
@@ -597,16 +602,17 @@ object ViewerWebAssets {
       const waitingOverlay = document.getElementById('waiting-overlay');
       const waitingTitle = document.getElementById('waiting-title');
       const waitingSubtitle = document.getElementById('waiting-subtitle');
-      const waitingExternalLink = document.getElementById('waiting-external-link');
+      const btnWaitingReconnect = document.getElementById('btn-waiting-reconnect');
       const tapPlayOverlay = document.getElementById('tap-play-overlay');
       const tapPlayBtn = document.getElementById('tap-play-btn');
-      const ytHost = document.getElementById('yt-player-host');
-      const fbHost = document.getElementById('fb-player-host');
+      const webrtcHost = document.getElementById('webrtc-player-host');
+      const webrtcVideo = document.getElementById('webrtc-video');
       const compatBanner = document.getElementById('compat-banner');
       const hud = document.getElementById('hud');
       const wsDot = document.getElementById('ws-dot');
       const wsLabel = document.getElementById('ws-label');
       const btnMute = document.getElementById('btn-toggle-mute');
+      const btnHudReconnect = document.getElementById('btn-hud-reconnect');
       const btnFs = document.getElementById('btn-toggle-fs');
       const btnInstallPwa = document.getElementById('btn-install-pwa');
 
@@ -619,21 +625,14 @@ object ViewerWebAssets {
       let scanLoopActive = false;
       let deferredInstallPrompt = null;
 
-      let ytApiReady = false;
-      let ytApiLoading = false;
-      let ytPlayer = null;
-      let ytPlayerReady = false;
-      let fbSdkInitialized = false;
-      let fbSdkLoading = false;
-      let fbPlayer = null;
-      let fbApiReady = false;
-      let currentPlatform = null;
-      let currentVideoId = '';
-      let currentOriginalUrl = '';
-      let pendingSyncState = null;
+      let pc = null;
+      let currentStreamId = '';
+      let inboundMediaStream = null;
+      let pendingRemoteIce = [];
+      let hasRemoteDescription = false;
       let viewerMuted = true;
-      let lastSeekAtMs = 0;
-      let autoplayVerifyTimer = null;
+      let streamPausedByHost = false;
+      let currentVideoTitle = '';
 
       window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
@@ -675,9 +674,15 @@ object ViewerWebAssets {
             hostStatusText.textContent = 'Another viewer is currently connected';
           } else {
             hostDot.classList.remove('busy');
-            hostStatusText.textContent = data.currentVideoTitle
-              ? 'Host ready • ' + data.currentVideoTitle
-              : 'Host online • Ready for pairing';
+            if (data.streamActive) {
+              hostStatusText.textContent = data.currentVideoTitle
+                ? 'Live stream ready • ' + data.currentVideoTitle
+                : 'Host live stream active • Ready to join';
+            } else {
+              hostStatusText.textContent = data.currentVideoTitle
+                ? 'Host ready • ' + data.currentVideoTitle
+                : 'Host online • Ready for pairing';
+            }
           }
         } catch (err) {
           hostDot.classList.add('busy');
@@ -859,14 +864,28 @@ object ViewerWebAssets {
         } catch (_) {}
       }
 
+      function unlockAudioWithGesture() {
+        viewerMuted = false;
+        updateMuteUi();
+        webrtcVideo.muted = false;
+        if (webrtcVideo.srcObject) {
+          webrtcVideo.play().catch(() => {
+            tapPlayOverlay.classList.add('visible');
+          });
+        }
+        tapPlayOverlay.classList.remove('visible');
+      }
+
       document.getElementById('btn-fs-yes').addEventListener('click', async () => {
         fullscreenModal.classList.remove('active');
+        unlockAudioWithGesture();
         await enterCinemaFullscreen();
         scheduleHudHide();
       });
 
       document.getElementById('btn-fs-no').addEventListener('click', () => {
         fullscreenModal.classList.remove('active');
+        unlockAudioWithGesture();
         scheduleHudHide();
       });
 
@@ -881,52 +900,52 @@ object ViewerWebAssets {
 
       btnMute.addEventListener('click', () => {
         viewerMuted = !viewerMuted;
+        webrtcVideo.muted = viewerMuted;
         updateMuteUi();
-        const vol = pendingSyncState ? pendingSyncState.volume : 100;
-        const hostMuted = pendingSyncState ? pendingSyncState.muted : false;
-        if (currentPlatform === 'YOUTUBE') {
-          applyVolumeToYouTube(vol, hostMuted);
-          if (!viewerMuted && pendingSyncState && pendingSyncState.isPlaying && ytPlayer && ytPlayerReady) {
-            try { ytPlayer.playVideo(); } catch (_) {}
-          }
-        } else if (currentPlatform === 'FACEBOOK') {
-          applyVolumeToFacebook(vol, hostMuted);
-          if (!viewerMuted && pendingSyncState && pendingSyncState.isPlaying && fbPlayer && fbApiReady) {
-            try { fbPlayer.play && fbPlayer.play(); } catch (_) {}
-          }
+        if (!viewerMuted && webrtcVideo.srcObject) {
+          webrtcVideo.play().catch(() => {});
         }
         scheduleHudHide();
       });
 
       tapPlayBtn.addEventListener('click', () => {
-        tapPlayOverlay.classList.remove('visible');
-        viewerMuted = false;
-        updateMuteUi();
-        if (currentPlatform === 'YOUTUBE' && ytPlayer && ytPlayerReady) {
-          try {
-            ytPlayer.unMute();
-            ytPlayer.setVolume(pendingSyncState ? pendingSyncState.volume : 100);
-            if (pendingSyncState && typeof pendingSyncState.positionSec === 'number') {
-              ytPlayer.seekTo(pendingSyncState.positionSec, true);
-              lastSeekAtMs = Date.now();
-            }
-            ytPlayer.playVideo();
-          } catch (_) {}
-        } else if (currentPlatform === 'FACEBOOK' && fbPlayer && fbApiReady) {
-          try {
-            if (fbPlayer.unmute) fbPlayer.unmute();
-            if (fbPlayer.setVolume) fbPlayer.setVolume((pendingSyncState ? pendingSyncState.volume : 100) / 100.0);
-            if (pendingSyncState && typeof pendingSyncState.positionSec === 'number' && fbPlayer.seek) {
-              fbPlayer.seek(pendingSyncState.positionSec);
-              lastSeekAtMs = Date.now();
-            }
-            if (fbPlayer.play) fbPlayer.play();
-          } catch (_) {}
-        }
+        unlockAudioWithGesture();
       });
+
+      function requestStreamReconnect(reason) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({
+            type: 'STREAM_RECONNECT_REQUEST',
+            streamId: currentStreamId || '',
+            reason: reason || 'Viewer requested reconnect'
+          }));
+          setHudStatus('warn', 'Reconnecting…');
+        } else {
+          connectWebSocket();
+        }
+      }
+
+      btnWaitingReconnect.addEventListener('click', () => requestStreamReconnect('Viewer manual reconnect'));
+      btnHudReconnect.addEventListener('click', () => requestStreamReconnect('Viewer HUD reconnect'));
 
       function updateMuteUi() {
         btnMute.textContent = viewerMuted ? 'Tap to Unmute' : 'Sound On';
+      }
+
+      function setHudStatus(level, label) {
+        wsDot.classList.remove('busy', 'warn');
+        if (level === 'busy') wsDot.classList.add('busy');
+        else if (level === 'warn') wsDot.classList.add('warn');
+        wsLabel.textContent = label;
+      }
+
+      function showBanner(msg) {
+        if (msg) {
+          compatBanner.textContent = msg;
+          compatBanner.classList.add('visible');
+        } else {
+          compatBanner.classList.remove('visible');
+        }
       }
 
       function scheduleHudHide() {
@@ -949,29 +968,28 @@ object ViewerWebAssets {
 
         ws.onopen = () => {
           reconnectAttempt = 0;
-          wsDot.classList.remove('busy');
-          wsLabel.textContent = 'Synced';
+          setHudStatus('ok', 'Connected');
         };
 
         ws.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data);
-            handleSyncMessage(msg);
+            handleSignalOrSyncMessage(msg);
           } catch (_) {}
         };
 
         ws.onclose = (ev) => {
-          wsDot.classList.add('busy');
+          setHudStatus('busy', 'Disconnected');
           if (ev.code === 4001 || ev.code === 4003) {
             returnToWelcome('Session ended or disconnected by Host.');
             return;
           }
-          wsLabel.textContent = 'Reconnecting…';
+          setHudStatus('warn', 'Reconnecting…');
           scheduleReconnect();
         };
 
         ws.onerror = () => {
-          wsDot.classList.add('busy');
+          setHudStatus('busy', 'Link Error');
         };
       }
 
@@ -987,466 +1005,260 @@ object ViewerWebAssets {
       function returnToWelcome(reason) {
         wsTicket = null;
         if (reconnectTimer) clearTimeout(reconnectTimer);
-        if (autoplayVerifyTimer) clearTimeout(autoplayVerifyTimer);
         if (ws) { try { ws.close(); } catch (_) {} ws = null; }
-        destroyPlayers();
+        closeWebRtcPeer();
         fullscreenModal.classList.remove('active');
         showScreen('welcome');
         if (reason) showError(welcomeError, reason);
         pollSessionStatus();
       }
 
-      function destroyPlayers() {
-        currentPlatform = null;
-        currentVideoId = '';
-        currentOriginalUrl = '';
-        fbPlayer = null;
-        fbApiReady = false;
-        ytHost.classList.remove('active');
-        fbHost.classList.remove('active');
-        fbHost.innerHTML = '';
+      function closeWebRtcPeer() {
+        hasRemoteDescription = false;
+        pendingRemoteIce = [];
+        inboundMediaStream = null;
+        if (pc) {
+          try { pc.ontrack = null; pc.onicecandidate = null; pc.oniceconnectionstatechange = null; pc.close(); } catch (_) {}
+          pc = null;
+        }
+        try {
+          webrtcVideo.pause();
+          webrtcVideo.srcObject = null;
+        } catch (_) {}
+        webrtcHost.classList.remove('active');
         tapPlayOverlay.classList.remove('visible');
-        compatBanner.classList.remove('visible');
-        waitingExternalLink.style.display = 'none';
-        waitingOverlay.classList.remove('hidden');
-        waitingTitle.textContent = 'Connected to SmartX Cinema';
-        waitingSubtitle.textContent = 'Waiting for the Host to load a video…';
-        if (ytPlayer && ytPlayerReady && typeof ytPlayer.stopVideo === 'function') {
-          try { ytPlayer.stopVideo(); } catch (_) {}
-        }
+        btnHudReconnect.style.display = 'none';
       }
 
-      function handleSyncMessage(msg) {
-        if (!msg || !msg.type) return;
+      async function handleWebRtcOffer(msg) {
+        if (!msg.sdp) return;
+        closeWebRtcPeer();
+        currentStreamId = msg.streamId || '';
+        currentVideoTitle = msg.videoTitle || currentVideoTitle || 'Live Stream';
+        streamPausedByHost = false;
 
-        if (msg.type === 'SESSION_ENDED') {
-          returnToWelcome('The Host ended the screening session.');
+        if (typeof RTCPeerConnection === 'undefined') {
+          showWaitingState(
+            'WebRTC Unsupported Browser',
+            'This browser does not support RTCPeerConnection. Please open SmartX Cinema in Chrome, Edge, or Safari.',
+            false
+          );
           return;
         }
 
-        if (msg.warning) {
-          compatBanner.textContent = msg.warning;
-          compatBanner.classList.add('visible');
-        } else {
-          compatBanner.classList.remove('visible');
-        }
+        setHudStatus('warn', 'Connecting Stream…');
+        showWaitingState(
+          'Connecting Live Stream…',
+          'Establishing direct peer-to-peer WebRTC media connection with Host for ' + currentVideoTitle + '…',
+          false
+        );
 
-        if (msg.type === 'VIDEO_LOADED' || msg.type === 'VIDEO_CHANGED') {
-          pendingSyncState = msg;
-          loadVideoPlatform(msg);
-          return;
-        }
+        pc = new RTCPeerConnection({ iceServers: [] });
+        inboundMediaStream = new MediaStream();
 
-        pendingSyncState = Object.assign({}, pendingSyncState || {}, msg);
+        pc.ontrack = (ev) => {
+          if (ev.streams && ev.streams[0]) {
+            inboundMediaStream = ev.streams[0];
+          } else if (ev.track) {
+            inboundMediaStream.addTrack(ev.track);
+          }
+          webrtcVideo.srcObject = inboundMediaStream;
+          webrtcVideo.muted = viewerMuted;
+          webrtcHost.classList.add('active');
+          waitingOverlay.classList.add('hidden');
+          btnWaitingReconnect.style.display = 'none';
 
-        if (currentPlatform === 'YOUTUBE' && ytPlayer && ytPlayerReady) {
-          applyYouTubeSync(msg);
-        } else if (currentPlatform === 'FACEBOOK' && fbPlayer && fbApiReady) {
-          applyFacebookSync(msg);
+          webrtcVideo.play().catch(() => {
+            // Fallback: play muted first so video renders, then show tap-to-unmute overlay
+            viewerMuted = true;
+            webrtcVideo.muted = true;
+            updateMuteUi();
+            webrtcVideo.play().catch(() => {});
+            tapPlayOverlay.classList.add('visible');
+          });
+        };
+
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate && ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+              type: 'ICE_CANDIDATE',
+              streamId: currentStreamId,
+              candidate: ev.candidate.candidate,
+              sdpMid: ev.candidate.sdpMid || '0',
+              sdpMLineIndex: typeof ev.candidate.sdpMLineIndex === 'number' ? ev.candidate.sdpMLineIndex : 0
+            }));
+          }
+        };
+
+        pc.oniceconnectionstatechange = () => {
+          if (!pc) return;
+          const st = pc.iceConnectionState;
+          if (st === 'connected' || st === 'completed') {
+            setHudStatus('ok', streamPausedByHost ? 'Paused by Host' : 'Live WebRTC');
+            btnHudReconnect.style.display = 'none';
+            if (msg.audioEnabled === false) {
+              showBanner('Live video streaming active (Host audio unavailable — streaming video only).');
+            } else if (!streamPausedByHost) {
+              showBanner('');
+            }
+          } else if (st === 'disconnected') {
+            setHudStatus('warn', 'Reconnecting…');
+            btnHudReconnect.style.display = 'inline-flex';
+            showBanner('Connection unstable — attempting WebRTC recovery…');
+          } else if (st === 'failed' || st === 'closed') {
+            setHudStatus('busy', 'Stream Interrupted');
+            btnHudReconnect.style.display = 'inline-flex';
+            showWaitingState(
+              'Stream Connection Interrupted',
+              'The local Wi-Fi WebRTC link dropped. Tap Reconnect Stream to resume.',
+              true
+            );
+          }
+        };
+
+        try {
+          await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+          hasRemoteDescription = true;
+          while (pendingRemoteIce.length > 0) {
+            const cand = pendingRemoteIce.shift();
+            try { await pc.addIceCandidate(cand); } catch (_) {}
+          }
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+              type: 'WEBRTC_ANSWER',
+              streamId: currentStreamId,
+              sdp: answer.sdp
+            }));
+          }
+        } catch (err) {
+          setHudStatus('busy', 'Negotiation Failed');
+          showWaitingState(
+            'Unable to Start WebRTC Stream',
+            'WebRTC negotiation failed (' + (err && err.message ? err.message : 'SDP error') + ').',
+            true
+          );
         }
       }
 
-      function showWaitingExternalFallback(title, subtitle, url) {
-        fbHost.classList.remove('active');
-        fbHost.innerHTML = '';
-        fbPlayer = null;
-        fbApiReady = false;
+      async function handleRemoteIce(msg) {
+        if (!msg.candidate) return;
+        const candObj = {
+          candidate: msg.candidate,
+          sdpMid: msg.sdpMid || '0',
+          sdpMLineIndex: typeof msg.sdpMLineIndex === 'number' ? msg.sdpMLineIndex : 0
+        };
+        if (!pc || !hasRemoteDescription) {
+          pendingRemoteIce.push(candObj);
+          return;
+        }
+        try {
+          await pc.addIceCandidate(candObj);
+        } catch (_) {}
+      }
+
+      function showWaitingState(title, subtitle, showReconnect) {
         waitingOverlay.classList.remove('hidden');
         waitingTitle.textContent = title;
         waitingSubtitle.textContent = subtitle;
-        if (url) {
-          waitingExternalLink.href = url;
-          waitingExternalLink.style.display = 'inline-flex';
-        } else {
-          waitingExternalLink.style.display = 'none';
-        }
+        btnWaitingReconnect.style.display = showReconnect ? 'inline-flex' : 'none';
       }
 
-      function loadVideoPlatform(msg) {
-        if (!msg.platform || (!msg.videoId && !msg.embedUrl && !msg.originalUrl)) return;
-        currentPlatform = msg.platform;
-        tapPlayOverlay.classList.remove('visible');
-        waitingExternalLink.style.display = 'none';
+      function handleSignalOrSyncMessage(msg) {
+        if (!msg || !msg.type) return;
 
-        if (msg.platform === 'YOUTUBE') {
-          fbHost.classList.remove('active');
-          fbHost.innerHTML = '';
-          fbPlayer = null;
-          fbApiReady = false;
-          ytHost.classList.add('active');
-          waitingOverlay.classList.add('hidden');
-          ensureYouTubeIframeApi(() => {
-            if (ytPlayer && ytPlayerReady && currentVideoId === msg.videoId) {
-              applyYouTubeSync(msg);
-            } else {
-              currentVideoId = msg.videoId;
-              mountOrCueYouTube(msg);
+        switch (msg.type) {
+          case 'SESSION_ENDED':
+          case 'HOST_DISCONNECTED':
+            returnToWelcome(msg.message || 'The Host ended the screening session.');
+            return;
+
+          case 'WEBRTC_OFFER':
+            handleWebRtcOffer(msg);
+            return;
+
+          case 'ICE_CANDIDATE':
+            handleRemoteIce(msg);
+            return;
+
+          case 'STREAM_STARTED':
+            if (msg.videoTitle) currentVideoTitle = msg.videoTitle;
+            if (msg.audioEnabled === false) {
+              showBanner(msg.message || 'Streaming video only (Host audio capture unavailable).');
+            } else if (msg.message) {
+              showBanner(msg.message);
             }
-          });
-        } else if (msg.platform === 'FACEBOOK') {
-          ytHost.classList.remove('active');
-          if (ytPlayer && ytPlayerReady && typeof ytPlayer.stopVideo === 'function') {
-            try { ytPlayer.stopVideo(); } catch (_) {}
-          }
-          currentVideoId = msg.videoId;
-          currentOriginalUrl = msg.originalUrl || '';
-          mountFacebookPlayer(msg);
-        }
-      }
+            return;
 
-      function mountFacebookPlayer(msg) {
-        const externalUrl = msg.originalUrl || msg.resolvedUrl || '';
-        const mode = msg.playbackMode || 'FACEBOOK_EMBED';
+          case 'STREAM_PAUSED':
+            streamPausedByHost = true;
+            setHudStatus('warn', 'Paused by Host');
+            showBanner('Playback paused by Host.');
+            return;
 
-        if (mode === 'FACEBOOK_DIRECT_WEBVIEW') {
-          showWaitingExternalFallback(
-            'Playing on Host WebView',
-            'Facebook disabled embedded playback for this video, so the Host switched to Direct Facebook Page Playback. Browsers cannot frame regular Facebook pages, and remote sync controls are unavailable in this mode.',
-            externalUrl
-          );
-          return;
-        }
+          case 'STREAM_RESUMED':
+            streamPausedByHost = false;
+            setHudStatus('ok', 'Live WebRTC');
+            showBanner('');
+            return;
 
-        if (mode === 'FACEBOOK_EXTERNAL_FALLBACK') {
-          showWaitingExternalFallback(
-            'Facebook Playback Unavailable Inside App',
-            'This Facebook video could not play inside SmartX Cinema. You can open it directly in your browser (without synchronized controls).',
-            externalUrl
-          );
-          return;
-        }
-
-        const targetUrl = msg.resolvedUrl || msg.originalUrl || '';
-        fbPlayer = null;
-        fbApiReady = false;
-        fbHost.classList.add('active');
-        fbHost.innerHTML = '';
-        waitingOverlay.classList.add('hidden');
-
-        const xfbmlWrap = document.createElement('div');
-        xfbmlWrap.style.width = '100%';
-        xfbmlWrap.style.height = '100%';
-        xfbmlWrap.style.display = 'flex';
-        xfbmlWrap.style.alignItems = 'center';
-        xfbmlWrap.style.justifyContent = 'center';
-        xfbmlWrap.style.background = '#090909';
-
-        const fbDiv = document.createElement('div');
-        fbDiv.className = 'fb-video';
-        fbDiv.setAttribute('data-href', targetUrl);
-        fbDiv.setAttribute('data-width', 'auto');
-        fbDiv.setAttribute('data-allowfullscreen', 'true');
-        fbDiv.setAttribute('data-autoplay', 'false');
-        fbDiv.setAttribute('data-show-text', 'false');
-        xfbmlWrap.appendChild(fbDiv);
-        fbHost.appendChild(xfbmlWrap);
-
-        const parseXfbml = () => {
-          if (!window.FB) return;
-          if (!fbSdkInitialized) {
-            fbSdkInitialized = true;
-            window.FB.init({ xfbml: false, version: 'v21.0' });
-            window.FB.Event.subscribe('xfbml.ready', (ev) => {
-              if (!ev || ev.type !== 'video' || !ev.instance || currentPlatform !== 'FACEBOOK') return;
-              fbPlayer = ev.instance;
-              fbApiReady = true;
-              const iframe = fbHost.querySelector('iframe');
-              if (iframe) iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-              const target = pendingSyncState || msg;
-              applyVolumeToFacebook(target.volume, target.muted);
-              if (target.positionSec > 1 && fbPlayer.seek) {
-                try { fbPlayer.seek(target.positionSec); lastSeekAtMs = Date.now(); } catch (_) {}
-              }
-              if (target.isPlaying && fbPlayer.play) {
-                try { fbPlayer.play(); } catch (_) {}
-              }
-              fbPlayer.subscribe && fbPlayer.subscribe('error', () => {
-                showWaitingExternalFallback(
-                  'Facebook Embed Unavailable',
-                  'Facebook reported an embed playback error on this device.',
-                  externalUrl
-                );
-              });
-            });
-          }
-          window.FB.XFBML.parse(xfbmlWrap);
-        };
-
-        if (window.FB && window.FB.XFBML && targetUrl) {
-          parseXfbml();
-        } else if (targetUrl) {
-          window.fbAsyncInit = function () { parseXfbml(); };
-          if (!fbSdkLoading && !document.getElementById('fb-sdk-script')) {
-            fbSdkLoading = true;
-            const js = document.createElement('script');
-            js.id = 'fb-sdk-script';
-            js.async = true;
-            js.defer = true;
-            js.crossOrigin = 'anonymous';
-            js.src = 'https://connect.facebook.net/en_US/sdk.js';
-            js.onerror = () => {
-              fbSdkLoading = false;
-              showWaitingExternalFallback(
-                'Facebook SDK Unavailable',
-                'Could not reach connect.facebook.net from this Viewer browser.',
-                externalUrl
-              );
-            };
-            document.head.appendChild(js);
-          }
-        }
-
-        setTimeout(() => {
-          if (currentPlatform === 'FACEBOOK' && (pendingSyncState?.playbackMode || 'FACEBOOK_EMBED') === 'FACEBOOK_EMBED' && !fbApiReady) {
-            showWaitingExternalFallback(
-              'Waiting for Host Fallback',
-              'Facebook blocked official embed playback for this video. Waiting for Host or open directly in your browser.',
-              externalUrl
+          case 'STREAM_STOPPED':
+            closeWebRtcPeer();
+            showBanner('');
+            setHudStatus('ok', 'Connected');
+            showWaitingState(
+              'Live Stream Ended',
+              msg.message || 'Host stopped live streaming. Waiting for Host to start the next video stream…',
+              false
             );
-          }
-        }, 7000);
-      }
+            return;
 
-      function applyVolumeToFacebook(hostVol, hostMuted) {
-        if (!fbPlayer || !fbApiReady) return;
-        try {
-          if (viewerMuted || hostMuted) {
-            fbPlayer.mute && fbPlayer.mute();
-          } else {
-            fbPlayer.unmute && fbPlayer.unmute();
-            if (typeof hostVol === 'number' && fbPlayer.setVolume) {
-              fbPlayer.setVolume(Math.max(0, Math.min(1, hostVol / 100.0)));
+          case 'STREAM_ERROR':
+            closeWebRtcPeer();
+            setHudStatus('busy', 'Stream Error');
+            showWaitingState(
+              msg.protectedContent ? 'Protected Media Cannot Be Streamed' : 'Live Stream Unavailable',
+              msg.message || 'The Host reported a streaming error.',
+              !msg.protectedContent
+            );
+            return;
+
+          case 'VIDEO_LOADED':
+          case 'VIDEO_CHANGED':
+            if (msg.title) currentVideoTitle = msg.title;
+            if (!pc) {
+              showWaitingState(
+                'Ready on Host: ' + (currentVideoTitle || 'Video Selected'),
+                'Waiting for Host to start Live WebRTC Stream…',
+                false
+              );
             }
-          }
-        } catch (_) {}
-      }
+            return;
 
-      function applyFacebookSync(msg) {
-        if (!fbPlayer || !fbApiReady) return;
-        try {
-          switch (msg.type) {
-            case 'PLAY':
-              if (typeof msg.positionSec === 'number' && fbPlayer.getCurrentPosition && fbPlayer.seek) {
-                const cur = fbPlayer.getCurrentPosition() || 0;
-                if (Math.abs(cur - msg.positionSec) > 3.0) {
-                  fbPlayer.seek(msg.positionSec);
-                  lastSeekAtMs = Date.now();
-                }
-              }
-              fbPlayer.play && fbPlayer.play();
-              break;
-            case 'PAUSE':
-              fbPlayer.pause && fbPlayer.pause();
-              break;
-            case 'SEEK':
-              if (typeof msg.positionSec === 'number' && fbPlayer.seek) {
-                fbPlayer.seek(msg.positionSec);
-                lastSeekAtMs = Date.now();
-              }
-              break;
-            case 'VOLUME_CHANGED':
-              applyVolumeToFacebook(msg.volume, msg.muted);
-              break;
-            case 'PLAYBACK_POSITION':
-              if (Date.now() - lastSeekAtMs > 5000 && typeof msg.positionSec === 'number' && fbPlayer.getCurrentPosition && fbPlayer.seek) {
-                const cur = fbPlayer.getCurrentPosition() || 0;
-                if (Math.abs(cur - msg.positionSec) > 4.0) {
-                  fbPlayer.seek(msg.positionSec);
-                  lastSeekAtMs = Date.now();
-                }
-              }
-              break;
-          }
-        } catch (_) {}
-      }
+          case 'PAUSE':
+            if (pc) {
+              streamPausedByHost = true;
+              setHudStatus('warn', 'Paused by Host');
+              showBanner('Playback paused by Host.');
+            }
+            return;
 
-      function ensureYouTubeIframeApi(onReady) {
-        if (ytApiReady && window.YT && window.YT.Player) {
-          onReady();
-          return;
+          case 'PLAY':
+            if (pc) {
+              streamPausedByHost = false;
+              setHudStatus('ok', 'Live WebRTC');
+              showBanner('');
+            }
+            return;
+
+          case 'VOLUME_CHANGED':
+            if (pc && typeof msg.volume === 'number' && !viewerMuted) {
+              webrtcVideo.volume = Math.max(0, Math.min(1, msg.volume / 100.0));
+              webrtcVideo.muted = Boolean(msg.muted);
+            }
+            return;
         }
-        if (!ytApiLoading) {
-          ytApiLoading = true;
-          window.onYouTubeIframeAPIReady = () => {
-            ytApiReady = true;
-            if (pendingSyncState && pendingSyncState.platform === 'YOUTUBE') {
-              currentVideoId = pendingSyncState.videoId;
-              mountOrCueYouTube(pendingSyncState);
-            }
-          };
-          const tag = document.createElement('script');
-          tag.src = 'https://www.youtube.com/iframe_api';
-          tag.onerror = () => {
-            waitingOverlay.classList.remove('hidden');
-            waitingTitle.textContent = 'YouTube Player Unavailable';
-            waitingSubtitle.textContent = 'Viewer device cannot reach youtube.com to load the YouTube IFrame API.';
-          };
-          document.head.appendChild(tag);
-        }
-      }
-
-      function verifyAutoplayStarted() {
-        if (autoplayVerifyTimer) clearTimeout(autoplayVerifyTimer);
-        autoplayVerifyTimer = setTimeout(() => {
-          if (!ytPlayer || !ytPlayerReady || !pendingSyncState || !pendingSyncState.isPlaying) return;
-          try {
-            const st = ytPlayer.getPlayerState();
-            if (st !== 1 && st !== 3) {
-              tapPlayOverlay.classList.add('visible');
-            }
-          } catch (_) {}
-        }, 1800);
-      }
-
-      function mountOrCueYouTube(msg) {
-        if (ytPlayer && ytPlayerReady && typeof ytPlayer.loadVideoById === 'function') {
-          if (msg.isPlaying) {
-            ytPlayer.loadVideoById({ videoId: msg.videoId, startSeconds: msg.positionSec || 0 });
-            lastSeekAtMs = Date.now();
-            applyVolumeToYouTube(msg.volume, msg.muted);
-            ytPlayer.playVideo();
-            verifyAutoplayStarted();
-          } else if (typeof ytPlayer.cueVideoById === 'function') {
-            ytPlayer.cueVideoById({ videoId: msg.videoId, startSeconds: msg.positionSec || 0 });
-            lastSeekAtMs = Date.now();
-            applyVolumeToYouTube(msg.volume, msg.muted);
-          } else {
-            ytPlayer.loadVideoById({ videoId: msg.videoId, startSeconds: msg.positionSec || 0 });
-            lastSeekAtMs = Date.now();
-            applyVolumeToYouTube(msg.volume, msg.muted);
-            setTimeout(() => { try { ytPlayer.pauseVideo(); } catch (_) {} }, 350);
-          }
-          return;
-        }
-
-        ytPlayerReady = false;
-        ytPlayer = new YT.Player('yt-iframe-target', {
-          videoId: msg.videoId,
-          playerVars: {
-            autoplay: msg.isPlaying ? 1 : 0,
-            mute: viewerMuted ? 1 : 0,
-            start: Math.max(0, Math.floor(msg.positionSec || 0)),
-            controls: 0,
-            rel: 0,
-            modestbranding: 1,
-            playsinline: 1,
-            fs: 0,
-            disablekb: 1,
-            enablejsapi: 1
-          },
-          events: {
-            onReady: (ev) => {
-              ytPlayerReady = true;
-              try {
-                const iframe = ev.target.getIframe && ev.target.getIframe();
-                if (iframe) iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-              } catch (_) {}
-              const target = pendingSyncState || msg;
-              applyVolumeToYouTube(target.volume, target.muted);
-              if (target.positionSec > 1) {
-                ytPlayer.seekTo(target.positionSec, true);
-                lastSeekAtMs = Date.now();
-              }
-              if (target.isPlaying) {
-                ytPlayer.playVideo();
-                verifyAutoplayStarted();
-              } else {
-                ytPlayer.pauseVideo();
-              }
-            },
-            onStateChange: (ev) => {
-              if (ev.data === 1) {
-                tapPlayOverlay.classList.remove('visible');
-              }
-            },
-            onError: (ev) => {
-              waitingOverlay.classList.remove('hidden');
-              waitingTitle.textContent = 'Playback Restricted';
-              const code = ev && ev.data;
-              if (code === 101 || code === 150 || code === 152 || code === 153) {
-                waitingSubtitle.textContent = 'Embedding is disabled or restricted for this YouTube video (Error ' + code + ').';
-              } else if (code === 100) {
-                waitingSubtitle.textContent = 'This video is private, removed, or unavailable.';
-              } else {
-                waitingSubtitle.textContent = 'YouTube player error (' + code + ').';
-              }
-            }
-          }
-        });
-      }
-
-      function applyVolumeToYouTube(hostVol, hostMuted) {
-        if (!ytPlayer || !ytPlayerReady || typeof ytPlayer.mute !== 'function') return;
-        try {
-          if (viewerMuted || hostMuted) {
-            ytPlayer.mute();
-          } else {
-            ytPlayer.unMute();
-            if (typeof hostVol === 'number') ytPlayer.setVolume(hostVol);
-          }
-        } catch (_) {}
-      }
-
-      function applyYouTubeSync(msg) {
-        if (!ytPlayer || !ytPlayerReady || typeof ytPlayer.getPlayerState !== 'function') return;
-        try {
-          const state = ytPlayer.getPlayerState();
-          switch (msg.type) {
-            case 'VIDEO_LOADED':
-            case 'VIDEO_CHANGED':
-              if (msg.isPlaying) {
-                ytPlayer.playVideo();
-                verifyAutoplayStarted();
-              }
-              break;
-            case 'PLAY':
-              if (typeof msg.positionSec === 'number' && ytPlayer.getCurrentTime) {
-                const cur = ytPlayer.getCurrentTime() || 0;
-                if (Math.abs(cur - msg.positionSec) > 3.0) {
-                  ytPlayer.seekTo(msg.positionSec, true);
-                  lastSeekAtMs = Date.now();
-                }
-              }
-              ytPlayer.playVideo();
-              verifyAutoplayStarted();
-              break;
-            case 'PAUSE':
-              tapPlayOverlay.classList.remove('visible');
-              ytPlayer.pauseVideo();
-              if (typeof msg.positionSec === 'number' && ytPlayer.getCurrentTime) {
-                const cur = ytPlayer.getCurrentTime() || 0;
-                if (Math.abs(cur - msg.positionSec) > 2.5) {
-                  ytPlayer.seekTo(msg.positionSec, true);
-                  lastSeekAtMs = Date.now();
-                }
-              }
-              break;
-            case 'SEEK':
-              if (typeof msg.positionSec === 'number') {
-                ytPlayer.seekTo(msg.positionSec, true);
-                lastSeekAtMs = Date.now();
-              }
-              break;
-            case 'VOLUME_CHANGED':
-              applyVolumeToYouTube(msg.volume, msg.muted);
-              break;
-            case 'PLAYBACK_POSITION':
-              if (state !== 3 && Date.now() - lastSeekAtMs > 5000 && typeof msg.positionSec === 'number' && ytPlayer.getCurrentTime) {
-                const cur = ytPlayer.getCurrentTime() || 0;
-                if (Math.abs(cur - msg.positionSec) > 4.0) {
-                  ytPlayer.seekTo(msg.positionSec, true);
-                  lastSeekAtMs = Date.now();
-                }
-              }
-              if (msg.isPlaying && state !== 1 && state !== 3) {
-                ytPlayer.playVideo();
-                verifyAutoplayStarted();
-              } else if (!msg.isPlaying && state === 1) {
-                ytPlayer.pauseVideo();
-              }
-              break;
-          }
-        } catch (_) {}
       }
     })();
   </script>

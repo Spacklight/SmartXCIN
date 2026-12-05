@@ -521,10 +521,18 @@ fun HostVideoWebView(
       "${video.platform}:${video.videoId}:${video.resolvedUrl}:$facebookStage:$playbackAttempt"
     if (!controller.shouldLoad(key)) return@LaunchedEffect
 
+    val curState = syncCoordinator.playbackState.value
     when (video.platform) {
       VideoPlatform.YOUTUBE -> {
         CinemaDebugLog.d("Loading YouTube Host IFrame Player id=${video.videoId}")
-        val html = buildYouTubeHostHtml(video.videoId)
+        val html =
+          buildYouTubeHostHtml(
+            videoId = video.videoId,
+            initialPositionSec = curState.positionSec,
+            autoPlay = curState.isPlaying,
+            initialVolume = curState.volume,
+            initialMuted = curState.isMuted,
+          )
         wv.loadDataWithBaseURL("$HOST_APP_ORIGIN/", html, "text/html", "utf-8", null)
       }
       VideoPlatform.FACEBOOK -> {
@@ -532,7 +540,14 @@ fun HostVideoWebView(
           FacebookPlaybackStage.OFFICIAL_EMBED -> {
             CinemaDebugLog.d("Level 1: Loading Meta Official Embedded Video Player")
             val targetHref = video.resolvedUrl.ifBlank { video.originalUrl }
-            val html = buildFacebookHostHtml(targetHref)
+            val html =
+              buildFacebookHostHtml(
+                videoHref = targetHref,
+                initialPositionSec = curState.positionSec,
+                autoPlay = curState.isPlaying,
+                initialVolume = curState.volume,
+                initialMuted = curState.isMuted,
+              )
             wv.loadDataWithBaseURL("$HOST_APP_ORIGIN/", html, "text/html", "utf-8", null)
           }
           FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW -> {

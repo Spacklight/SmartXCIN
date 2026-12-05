@@ -19,4 +19,8 @@
     <string name="notification_channel_name">SmartX Cinema Host</string>
     <string name="notification_channel_desc">Keeps your local wireless cinema server active in the background.</string>
     <string name="notification_title">SmartX Cinema Host Active</string>
+    <string name="stage_activity_label">SmartX Cinema Stage</string>
+    <string name="start_live_stream">Stream Live to Viewer</string>
+    <string name="stop_live_stream">Stop Live Stream</string>
+    <string name="reconnect_stream">Reconnect Stream</string>
 </resources>

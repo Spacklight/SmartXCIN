@@ -4,9 +4,17 @@ import com.smartx.cinema.synchronization.CinemaJson
 
 internal const val HOST_APP_ORIGIN = "https://com.aistudio.smartxcinema.xkqvmw"
 
-internal fun buildYouTubeHostHtml(videoId: String): String {
+internal fun buildYouTubeHostHtml(
+  videoId: String,
+  initialPositionSec: Double = 0.0,
+  autoPlay: Boolean = false,
+  initialVolume: Int = 100,
+  initialMuted: Boolean = false,
+): String {
   val safeId = CinemaJson.quote(videoId)
   val safeOrigin = CinemaJson.quote(HOST_APP_ORIGIN)
+  val safeStart = initialPositionSec.coerceAtLeast(0.0)
+  val safeVol = initialVolume.coerceIn(0, 100)
   return """
     <!DOCTYPE html>
     <html>
@@ -23,6 +31,10 @@ internal fun buildYouTubeHostHtml(videoId: String): String {
       <script>
         var player = null;
         var progressTimer = null;
+        var initialSeekSec = $safeStart;
+        var shouldAutoPlay = $autoPlay;
+        var initialVol = $safeVol;
+        var initialMuted = $initialMuted;
 
         function startProgressTimer() {
           if (progressTimer) clearInterval(progressTimer);
@@ -52,7 +64,7 @@ internal fun buildYouTubeHostHtml(videoId: String): String {
           player = new YT.Player('player', {
             videoId: $safeId,
             playerVars: {
-              autoplay: 0,
+              autoplay: shouldAutoPlay ? 1 : 0,
               controls: 1,
               rel: 0,
               modestbranding: 1,
@@ -64,6 +76,18 @@ internal fun buildYouTubeHostHtml(videoId: String): String {
               onReady: function(ev) {
                 var iframe = ev.target.getIframe ? ev.target.getIframe() : null;
                 if (iframe) iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+                if (initialMuted) {
+                  ev.target.mute && ev.target.mute();
+                } else {
+                  ev.target.unMute && ev.target.unMute();
+                  ev.target.setVolume && ev.target.setVolume(initialVol);
+                }
+                if (initialSeekSec > 1.0 && ev.target.seekTo) {
+                  ev.target.seekTo(initialSeekSec, true);
+                }
+                if (shouldAutoPlay && ev.target.playVideo) {
+                  ev.target.playVideo();
+                }
                 var d = ev.target.getDuration() || 0;
                 var data = ev.target.getVideoData ? ev.target.getVideoData() : null;
                 if (data && data.title) SmartXBridge.onTitle(data.title);
@@ -89,8 +113,16 @@ internal fun buildYouTubeHostHtml(videoId: String): String {
   """.trimIndent()
 }
 
-internal fun buildFacebookHostHtml(videoHref: String): String {
+internal fun buildFacebookHostHtml(
+  videoHref: String,
+  initialPositionSec: Double = 0.0,
+  autoPlay: Boolean = false,
+  initialVolume: Int = 100,
+  initialMuted: Boolean = false,
+): String {
   val safeHref = CinemaJson.quote(videoHref)
+  val safeStart = initialPositionSec.coerceAtLeast(0.0)
+  val safeVol = initialVolume.coerceIn(0, 100)
   return """
     <!DOCTYPE html>
     <html>
@@ -138,6 +170,10 @@ internal fun buildFacebookHostHtml(videoHref: String): String {
         var fbApiReady = false;
         var fbProgressTimer = null;
         var fallbackReported = false;
+        var initialSeekSec = $safeStart;
+        var shouldAutoPlay = $autoPlay;
+        var initialVol = $safeVol;
+        var initialMuted = $initialMuted;
         var target = document.getElementById('fb-xfbml-target');
         target.setAttribute('data-href', $safeHref);
 
@@ -198,6 +234,11 @@ internal fun buildFacebookHostHtml(videoHref: String): String {
               var dur = 0;
               try { dur = fbPlayer.getDuration ? (fbPlayer.getDuration() || 0) : 0; } catch (_) {}
               SmartXBridge.onFacebookApiReady(dur);
+              try {
+                window.smartxSetVolume(initialVol, initialMuted);
+                if (initialSeekSec > 1.0 && fbPlayer.seek) fbPlayer.seek(initialSeekSec);
+                if (shouldAutoPlay && fbPlayer.play) fbPlayer.play();
+              } catch (_) {}
               startFbProgressTimer();
 
               fbPlayer.subscribe('startedPlaying', function() {

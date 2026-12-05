@@ -6,6 +6,7 @@ import com.smartx.cinema.security.QrCodeGenerator
 import com.smartx.cinema.security.SessionSecurityManager
 import com.smartx.cinema.synchronization.CinemaJson
 import com.smartx.cinema.synchronization.SyncCoordinator
+import com.smartx.cinema.synchronization.WebRtcSignalingCoordinator
 import com.smartx.cinema.viewer.ViewerWebAssets
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -33,6 +34,7 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketSession
 import io.ktor.websocket.close
+import io.ktor.websocket.readText
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +60,7 @@ class LocalCinemaServer(
   private val securityManager: SessionSecurityManager,
   private val syncCoordinator: SyncCoordinator,
   private val port: Int = 5556,
+  private val signalingCoordinator: WebRtcSignalingCoordinator = WebRtcSignalingCoordinator(),
 ) {
   companion object {
     private const val MAX_QR_IMAGE_BYTES = 5 * 1024 * 1024
@@ -67,6 +70,7 @@ class LocalCinemaServer(
   private var engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
   private val activeSocketRef = AtomicReference<WebSocketSession?>(null)
   private var broadcastJob: Job? = null
+  private var signalingBroadcastJob: Job? = null
 
   private val _serverStatus = MutableStateFlow<ServerStatus>(ServerStatus.Stopped)
   val serverStatus: StateFlow<ServerStatus> = _serverStatus.asStateFlow()
@@ -95,13 +99,17 @@ class LocalCinemaServer(
   }
 
   fun stop() {
+    signalingCoordinator.notifyHostDisconnected()
     syncCoordinator.notifySessionEnded()
     broadcastJob?.cancel()
     broadcastJob = null
+    signalingBroadcastJob?.cancel()
+    signalingBroadcastJob = null
     val socket = activeSocketRef.getAndSet(null)
     if (socket != null) {
       scope.launch {
         try {
+          socket.send(Frame.Text(CinemaJson.obj("type" to "HOST_DISCONNECTED", "message" to "Host stopped server.")))
           socket.close(CloseReason(CloseReason.Codes.NORMAL, "Host stopped server"))
         } catch (_: Exception) {}
       }
@@ -125,6 +133,7 @@ class LocalCinemaServer(
         } catch (_: Exception) {}
       }
     }
+    signalingCoordinator.onViewerWebSocketClosed("Disconnected by Host")
     if (!hadViewer) {
       securityManager.rotateCredentials()
     }
@@ -143,13 +152,25 @@ class LocalCinemaServer(
           }
         }
       }
+    signalingBroadcastJob?.cancel()
+    signalingBroadcastJob =
+      scope.launch {
+        signalingCoordinator.outboundSignals.collect { signal ->
+          val socket = activeSocketRef.get() ?: return@collect
+          try {
+            socket.send(Frame.Text(signal.toJson()))
+          } catch (_: Exception) {
+            // Socket cleanup handled in webSocket lifecycle
+          }
+        }
+      }
   }
 
   private fun Application.configureModule() {
     install(WebSockets) {
       pingPeriod = 15.seconds
       timeout = 15.seconds
-      maxFrameSize = 64_000L
+      maxFrameSize = 256_000L
       masking = false
     }
 
@@ -184,6 +205,7 @@ class LocalCinemaServer(
         val playback = syncCoordinator.playbackState.value
         val now = System.currentTimeMillis()
         val expiresIn = ((secState.qrExpiresAtMs - now) / 1000L).coerceAtLeast(0L)
+        val streamState = signalingCoordinator.streamState.value
         val body =
           CinemaJson.obj(
             "sessionId" to secState.sessionId,
@@ -191,6 +213,7 @@ class LocalCinemaServer(
             "viewerConnected" to (secState.activeViewer != null),
             "qrExpiresInSec" to expiresIn,
             "currentVideoTitle" to (playback.currentVideo?.title ?: ""),
+            "streamActive" to streamState.isActive,
           )
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.respondText(body, ContentType.Application.Json)
@@ -258,17 +281,29 @@ class LocalCinemaServer(
           } catch (_: Exception) {}
         }
 
+        signalingCoordinator.onViewerWebSocketOpened()
         try {
           syncCoordinator.buildSnapshotMessage()?.let { snapshot ->
             send(Frame.Text(snapshot.toJson()))
           }
           for (frame in incoming) {
-            // Host is strictly authoritative: ignore any inbound playback mutation frames.
-            if (frame is Frame.Close) break
+            when (frame) {
+              is Frame.Text -> {
+                val payload = frame.readText()
+                // Only WebRTC signaling & reconnect requests are accepted from Viewer;
+                // playback controls remain strictly Host-authoritative.
+                signalingCoordinator.handleInboundJson(payload)
+              }
+              is Frame.Close -> break
+              else -> Unit
+            }
           }
         } finally {
-          activeSocketRef.compareAndSet(this, null)
+          val wasCurrent = activeSocketRef.compareAndSet(this, null)
           securityManager.onWebSocketClosed(session.wsTicket)
+          if (wasCurrent) {
+            signalingCoordinator.onViewerWebSocketClosed("Viewer WebSocket closed")
+          }
         }
       }
     }

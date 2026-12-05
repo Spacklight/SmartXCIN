@@ -1,6 +1,7 @@
 package com.smartx.cinema.ui
 
 import android.app.Application
+import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.smartx.cinema.SmartXCinemaApp
@@ -12,6 +13,7 @@ import com.smartx.cinema.player.VideoUrlParser
 import com.smartx.cinema.security.SecurityCredentialsState
 import com.smartx.cinema.server.ServerStatus
 import com.smartx.cinema.synchronization.HostPlaybackState
+import com.smartx.cinema.synchronization.LiveStreamState
 import com.smartx.cinema.synchronization.VideoMedia
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +45,8 @@ data class CinemaUiState(
   val browserDetectedTitle: String? = null,
   val qrRemainingSeconds: Long = 0L,
   val isPlayerFullscreen: Boolean = false,
+  val liveStreamState: LiveStreamState = LiveStreamState(),
+  val isStageActivityVisible: Boolean = false,
 )
 
 class CinemaViewModel(application: Application) : AndroidViewModel(application) {
@@ -69,23 +73,28 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
       hostManager.securityManager.state,
       hostManager.syncCoordinator.playbackState,
       hostManager.recentVideosRepository.recentVideos,
+      hostManager.signalingCoordinator.streamState,
+      hostManager.stageActivityVisible,
       formState,
     ) { arr ->
       @Suppress("UNCHECKED_CAST")
+      val local = arr[7] as LocalFormState
       CinemaUiState(
         serverStatus = arr[0] as ServerStatus,
         networkStatus = arr[1] as NetworkStatus,
         securityState = arr[2] as SecurityCredentialsState,
         playbackState = arr[3] as HostPlaybackState,
         recentVideos = arr[4] as List<RecentVideoEntry>,
-        selectedSourceTab = (arr[5] as LocalFormState).selectedSourceTab,
-        youtubeUrlInput = (arr[5] as LocalFormState).youtubeUrlInput,
-        facebookUrlInput = (arr[5] as LocalFormState).facebookUrlInput,
-        urlErrorMessage = (arr[5] as LocalFormState).urlErrorMessage,
-        browserDetectedUrl = (arr[5] as LocalFormState).browserDetectedUrl,
-        browserDetectedTitle = (arr[5] as LocalFormState).browserDetectedTitle,
-        qrRemainingSeconds = (arr[5] as LocalFormState).qrRemainingSeconds,
-        isPlayerFullscreen = (arr[5] as LocalFormState).isPlayerFullscreen,
+        liveStreamState = arr[5] as LiveStreamState,
+        isStageActivityVisible = arr[6] as Boolean,
+        selectedSourceTab = local.selectedSourceTab,
+        youtubeUrlInput = local.youtubeUrlInput,
+        facebookUrlInput = local.facebookUrlInput,
+        urlErrorMessage = local.urlErrorMessage,
+        browserDetectedUrl = local.browserDetectedUrl,
+        browserDetectedTitle = local.browserDetectedTitle,
+        qrRemainingSeconds = local.qrRemainingSeconds,
+        isPlayerFullscreen = local.isPlayerFullscreen,
       )
     }.stateIn(
       scope = viewModelScope,
@@ -316,5 +325,26 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
 
   fun disconnectViewer() {
     hostManager.localServer.kickActiveViewer()
+  }
+
+  fun startLiveStream(projectionPermissionData: Intent) {
+    hostManager.startLiveStream(projectionPermissionData)
+  }
+
+  fun onMediaProjectionCancelled() {
+    hostManager.signalingCoordinator.updateState {
+      it.copy(
+        status = com.smartx.cinema.synchronization.LiveStreamStatus.IDLE,
+        statusMessage = "Screen capture permission was cancelled. Playback remains local on Host.",
+      )
+    }
+  }
+
+  fun stopLiveStream() {
+    hostManager.stopLiveStream("Host stopped live streaming.")
+  }
+
+  fun reconnectLiveStream() {
+    hostManager.reconnectLiveStream()
   }
 }

@@ -94,10 +94,15 @@ fun PlayerScreen(
   onRetryFacebook: () -> Unit,
   onSwitchDirectFacebook: () -> Unit,
   onOpenSources: () -> Unit,
+  onStartLiveStream: () -> Unit = {},
+  onStopLiveStream: () -> Unit = {},
+  onReconnectLiveStream: () -> Unit = {},
+  onOpenStage: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val playback = uiState.playbackState
   val video = playback.currentVideo
+  val streamState = uiState.liveStreamState
   val context = LocalContext.current
   val uriHandler = LocalUriHandler.current
 
@@ -237,8 +242,26 @@ fun PlayerScreen(
           }
         }
       } else {
-        // Video Stage (unless Level 3 fallback has completely taken over)
-        if (
+        // Video Stage (yields to CinemaStageActivity while isolated fullscreen capture is active)
+        if (uiState.isStageActivityVisible) {
+          CinemaSurfaceCard {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = "Streaming in Isolated Fullscreen Stage",
+                style = MaterialTheme.typography.titleMedium,
+              )
+              Text(
+                text = "Playback is isolated in Cinema Stage so only the video is captured.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = CinemaTextSecondary,
+              )
+            }
+          }
+        } else if (
           !(video.platform == VideoPlatform.FACEBOOK &&
             playback.facebookStage == FacebookPlaybackStage.EXTERNAL_FALLBACK)
         ) {
@@ -262,6 +285,16 @@ fun PlayerScreen(
             sharedPlayerContent(video, playback.facebookStage, playback.playbackAttempt)
           }
         }
+
+        LiveStreamControlCard(
+          streamState = streamState,
+          viewerAuthenticated = uiState.securityState.activeViewer != null,
+          hasVideoLoaded = true,
+          onStartLiveStream = onStartLiveStream,
+          onStopLiveStream = onStopLiveStream,
+          onReconnectLiveStream = onReconnectLiveStream,
+          onOpenStage = onOpenStage,
+        )
 
         // Level 3 External Browser Fallback Card (Facebook)
         if (
