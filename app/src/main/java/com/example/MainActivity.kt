@@ -266,6 +266,8 @@ fun SmartXCinemaRoot(
                 onVolumeChange = viewModel::setVolume,
                 onToggleMute = viewModel::toggleMute,
                 onSetFullscreen = viewModel::setFullscreen,
+                onRetryFacebook = viewModel::retryFacebookPlayback,
+                onSwitchDirectFacebook = viewModel::switchToDirectFacebookPlayback,
                 onOpenSources = { navigateSingleTop(CinemaRoutes.ROUTE_SOURCES) },
               )
             }

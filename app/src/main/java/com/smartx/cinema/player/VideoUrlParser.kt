@@ -25,6 +25,8 @@ object VideoUrlParser {
       "www.facebook.com",
       "m.facebook.com",
       "web.facebook.com",
+      "touch.facebook.com",
+      "mbasic.facebook.com",
       "fb.watch",
     )
   private val YOUTUBE_HOSTS =
@@ -87,6 +89,7 @@ object VideoUrlParser {
       VideoMedia(
         platform = VideoPlatform.YOUTUBE,
         originalUrl = normalized,
+        resolvedUrl = normalized,
         videoId = videoId,
         embedUrl = "https://www.youtube.com/embed/$videoId",
         title = "YouTube Video ($videoId)",
@@ -95,7 +98,7 @@ object VideoUrlParser {
     )
   }
 
-  fun parseFacebookUrl(rawInput: String): VideoParseResult {
+  fun parseFacebookUrl(rawInput: String, preservedOriginalUrl: String? = null): VideoParseResult {
     val trimmed = rawInput.trim()
     if (trimmed.isEmpty()) {
       return VideoParseResult.Invalid("Please enter or paste a Facebook video URL.")
@@ -112,6 +115,11 @@ object VideoUrlParser {
         return VideoParseResult.Invalid("The Facebook URL format is invalid.")
       }
 
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") {
+      return VideoParseResult.Invalid("Only http:// or https:// Facebook URLs are supported.")
+    }
+
     val host = uri.host?.lowercase()
       ?: return VideoParseResult.Invalid("Missing domain name in Facebook URL.")
     if (host !in FACEBOOK_HOSTS) {
@@ -119,32 +127,39 @@ object VideoUrlParser {
     }
 
     val path = uri.path ?: ""
+    val segments = path.split('/').filter { it.isNotBlank() }
     val queryParams = parseQueryParams(uri.rawQuery)
+
     val looksLikeVideo =
-      host == "fb.watch" ||
+      (host == "fb.watch" && segments.isNotEmpty()) ||
         path.contains("/videos/") ||
         path.contains("/reel/") ||
-        path.startsWith("/watch") && !queryParams["v"].isNullOrBlank() ||
-        path.contains("/share/v/") ||
-        path.contains("/share/r/")
+        path.contains("/reels/") ||
+        (path.startsWith("/watch") && !queryParams["v"].isNullOrBlank()) ||
+        (path.endsWith("/video.php") && !queryParams["v"].isNullOrBlank()) ||
+        (path.contains("/share/v/") && segments.size >= 3) ||
+        (path.contains("/share/r/") && segments.size >= 3)
 
     if (!looksLikeVideo) {
       return VideoParseResult.Invalid(
-        "URL does not appear to reference a Facebook video, reel, or watch link."
+        "URL does not appear to reference a Facebook video, reel, watch link, or share link."
       )
     }
 
-    val encodedHref = URLEncoder.encode(normalized, StandardCharsets.UTF_8.name())
+    val embedTargetUrl = sanitizeUrlForOfficialEmbed(normalized)
+    val encodedHref = URLEncoder.encode(embedTargetUrl, StandardCharsets.UTF_8.name())
     val embedUrl =
-      "https://www.facebook.com/plugins/video.php?href=$encodedHref&show_text=false&width=1280"
+      "https://www.facebook.com/plugins/video.php?href=$encodedHref&show_text=false"
     val extractedId =
-      queryParams["v"]
-        ?: path.split('/').lastOrNull { it.isNotBlank() }
+      extractNumericId(queryParams["v"])
+        ?: extractNumericIdFromPath(segments)
+        ?: segments.lastOrNull()
         ?: "fb-video"
 
+    val originalToKeep = preservedOriginalUrl?.trim()?.takeIf { it.isNotEmpty() } ?: normalized
     val shortlinkExtra =
-      if (host == "fb.watch") {
-        " Shortlinks (fb.watch) or private posts may fail to embed if Facebook requires login."
+      if (host == "fb.watch" || path.contains("/share/")) {
+        " If embedding is restricted for this link, SmartX Cinema automatically switches to Direct Facebook Page Playback."
       } else {
         ""
       }
@@ -152,24 +167,23 @@ object VideoUrlParser {
     return VideoParseResult.Valid(
       VideoMedia(
         platform = VideoPlatform.FACEBOOK,
-        originalUrl = normalized,
+        originalUrl = originalToKeep,
+        resolvedUrl = normalized,
         videoId = extractedId,
         embedUrl = embedUrl,
         title = "Facebook Video",
         compatibilityWarning =
-          "Facebook uses its official Video Plugin embed, which restricts remote play/pause/seek synchronization across devices.$shortlinkExtra",
+          "SmartX Cinema tries Meta's official Embedded Video Player first and falls back to Direct Facebook Page Playback if embedding is blocked.$shortlinkExtra",
       )
     )
   }
 
   suspend fun resolveFacebookCanonicalUrl(rawInput: String): String =
     withContext(Dispatchers.IO) {
+      val trimmed = rawInput.trim()
       val initial =
-        if (rawInput.trim().startsWith("http://") || rawInput.trim().startsWith("https://")) {
-          rawInput.trim()
-        } else {
-          "https://${rawInput.trim()}"
-        }
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed
+        else "https://$trimmed"
       var current = initial
       try {
         val uri = URI(current)
@@ -204,7 +218,12 @@ object VideoUrlParser {
             val nextUri = parsed.resolve(location)
             val nextHost = nextUri.host?.lowercase() ?: return@withContext current
             if (nextUri.scheme?.lowercase() == "https" && nextHost in FACEBOOK_HOSTS) {
-              current = nextUri.toString().substringBefore("#")
+              val candidate = nextUri.toString().substringBefore("#")
+              // Do not replace a video share URL with a login wall URL; preserve direct video reference
+              if (isFacebookLoginUrl(candidate)) {
+                return@withContext current
+              }
+              current = candidate
             } else {
               return@withContext current
             }
@@ -254,21 +273,28 @@ object VideoUrlParser {
     contentSecurityPolicy: String?,
   ): String? {
     if (statusCode >= 400) {
-      return "Facebook refused to load this video embed (HTTP $statusCode). Make sure the video is public."
+      return "This video cannot be embedded (HTTP $statusCode)."
     }
     val xfo = xFrameOptions?.trim()?.uppercase()
     if (xfo == "DENY" || xfo == "SAMEORIGIN") {
-      return "Facebook blocked embedding for this video (X-Frame-Options: $xfo). Only public videos with creator embedding enabled can play in an embed."
+      return "Facebook blocked embedded playback (X-Frame-Options: $xfo)."
     }
     val cspLower = contentSecurityPolicy?.lowercase() ?: ""
     val frameAncestorsMatch = Regex("frame-ancestors\\s+([^;]+)").find(cspLower)
     if (frameAncestorsMatch != null) {
       val directive = frameAncestorsMatch.groupValues[1].trim()
       if (directive == "'none'" || directive == "'self'") {
-        return "Facebook blocked cross-site embedding for this video (frame-ancestors policy). Only public embeddable videos are supported."
+        return "Facebook blocked embedded playback (frame-ancestors policy)."
       }
     }
     return null
+  }
+
+  fun isFacebookLoginUrl(url: String): Boolean {
+    val lower = url.lowercase()
+    return lower.contains("/login") ||
+      lower.contains("login.php") ||
+      lower.contains("/checkpoint")
   }
 
   fun mapYouTubeErrorCode(code: Int): String {
@@ -280,6 +306,55 @@ object VideoUrlParser {
         "Embedding is restricted or disabled by the video owner / origin policy (Error $code). Try another public embeddable video."
       else -> "YouTube playback unavailable (Error $code). The video may be region-restricted or require sign-in."
     }
+  }
+
+  private fun sanitizeUrlForOfficialEmbed(url: String): String {
+    return try {
+      val uri = URI(url)
+      val host = uri.host?.lowercase() ?: return url
+      val canonicalHost =
+        when (host) {
+          "m.facebook.com",
+          "touch.facebook.com",
+          "mbasic.facebook.com",
+          "web.facebook.com",
+          "facebook.com" -> "www.facebook.com"
+          else -> host
+        }
+      val filteredQuery =
+        uri.rawQuery
+          ?.split('&')
+          ?.filter { pair ->
+            val key = pair.substringBefore('=').lowercase()
+            key.isNotBlank() &&
+              key != "fbclid" &&
+              key != "mibextid" &&
+              key != "ref" &&
+              key != "refsrc"
+          }
+          ?.joinToString("&")
+          ?.takeIf { it.isNotBlank() }
+
+      URI("https", uri.userInfo, canonicalHost, uri.port, uri.path, filteredQuery, null).toString()
+    } catch (_: Exception) {
+      url
+    }
+  }
+
+  private fun extractNumericId(candidate: String?): String? {
+    val cleaned = candidate?.trim() ?: return null
+    return cleaned.takeIf { it.all(Char::isDigit) && it.length >= 5 }
+  }
+
+  private fun extractNumericIdFromPath(segments: List<String>): String? {
+    val videoIdx = segments.indexOfFirst { it == "videos" || it == "reel" || it == "reels" }
+    if (videoIdx >= 0) {
+      for (i in (videoIdx + 1) until segments.size) {
+        val seg = segments[i]
+        if (seg.all(Char::isDigit) && seg.length >= 5) return seg
+      }
+    }
+    return segments.lastOrNull { it.all(Char::isDigit) && it.length >= 5 }
   }
 
   private fun parseQueryParams(rawQuery: String?): Map<String, String> {

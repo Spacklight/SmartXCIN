@@ -146,16 +146,26 @@ To enable signed release APK builds in CI without committing keystores or secret
 ## Testing Coverage & Physical-Device Verification
 
 ### Automated JVM & Robolectric Tests Included
-- `VideoUrlParserTest`: Validates YouTube (`watch?v=`, `youtu.be/`, `shorts/`), Facebook (`watch/?v=`, `reel/`), invalid domain rejection, and YouTube embed error code mapping.
+- `VideoUrlParserTest`: Validates YouTube (`watch?v=`, `youtu.be/`, `shorts/`), all common Facebook URL formats (`watch/?v=`, `USERNAME/videos/ID`, `fb.watch/`, `reel/`, `share/v/`, `video.php?v=`), original URL preservation across redirects, unrelated domain rejection, framing header evaluation, login URL detection, and log token redaction.
+- `SyncCoordinatorTest`: Verifies YouTube sync isolation and the Three-Level Facebook playback state machine (`OFFICIAL_EMBED` with Meta JS API sync -> `DIRECT_PAGE_WEBVIEW` -> `EXTERNAL_FALLBACK` -> retry recovery).
 - `SessionSecurityManagerTest`: Verifies CSPRNG 6-digit PIN & QR generation, single-use credential consumption, single-viewer (`AlreadyOccupied`) enforcement, per-IP rate limiting, and QR TTL expiration.
 - `LocalCinemaServerIntegrationTest`: Boots the live Ktor CIO server on a local socket and verifies `GET /`, `GET /api/health`, `POST /api/auth/pin` (`401` invalid, `200` valid ticket, `409` concurrent viewer conflict).
 - `ExampleRobolectricTest`: Verifies `SmartX Cinema` app identity, ZXing QR bitmap encode/decode round-trip, and Jetpack Compose navigation + URL validation CUJs.
+
+### Facebook Playback Compatibility Matrix (Chrome vs. SmartX Cinema)
+
+| Scenario | Behavior in Google Chrome | Behavior in SmartX Cinema |
+|---|---|---|
+| Public embeddable Facebook video / Watch URL | Plays directly on Facebook | **Level 1**: Plays via Meta Embedded Video Player SDK with Play/Pause/Seek/Volume sync to Viewer |
+| Public video / Reel / `fb.watch` / `share/v/` with embedding disabled (`X-Frame-Options`) | Plays directly on Facebook top-level page | **Level 1 → Level 2**: Detects blocked embed and automatically loads the original Facebook page inside Host WebView (shows honest Viewer notice + browser link) |
+| Login-gated / private Facebook video | Prompts Facebook login in Chrome; plays if signed in | **Level 2**: Detects Facebook login page inside WebView so user can sign in via WebView cookies, or open externally in **Level 3** |
+| Unavailable / deleted / network-interrupted link | Shows Facebook unavailable / offline page | **Level 2 → Level 3**: Catches network/HTTP errors cleanly and offers **Open in Chrome**, **Open in Another Browser**, or **Retry inside SmartX Cinema** |
 
 ### Requires Physical Android Hardware Testing
 The following capabilities depend on real Android radio hardware, manufacturer OS behavior, and third-party browser/CDN execution, and should be verified on two physical devices:
 - Android Portable Hotspot AP interface detection across specific OEMs.
 - Multicast mDNS `.local` hostname resolution (`cinema.local`) across routers and Android browser versions.
-- Real-time YouTube IFrame & Facebook Video Plugin playback inside WebView/Chrome over live internet + LAN.
+- Real-time YouTube IFrame & Facebook Level 1/2/3 playback inside WebView/Chrome over live internet + LAN (public videos, Reels, `fb.watch`, login-gated posts, network drop recovery, and fullscreen).
 - Browser Fullscreen API & `screen.orientation.lock('landscape')` behavior across mobile browsers.
 - Long-running background server stability under OEM battery optimizations.
 
@@ -165,7 +175,7 @@ The following capabilities depend on real Android radio hardware, manufacturer O
 
 - **Plain LAN HTTP**: Local Wi-Fi/Hotspot connections use `http://` and `ws://` because browsers cannot trust self-signed certificates for arbitrary local IPs without manual certificate installation. Always protect your Wi-Fi or Hotspot with WPA2/WPA3.
 - **Port 5556**: Non-root Android applications cannot bind privileged port `80`, so SmartX Cinema binds port `5556` (`http://<IP>:5556`).
-- **Browser Autoplay & Audio Policy**: Mobile browsers frequently mute embedded iframes until a user gesture occurs inside the browser tab. The Viewer includes a **Tap to Unmute** pill on the cinema stage so the Viewer can enable sound with one tap.
+- **Browser Autoplay & Audio Policy**: Mobile browsers frequently mute embedded iframes until a user gesture occurs inside the browser tab. The Viewer includes a **Tap to Unmute** pill and **Tap to Start & Unmute Video** overlay on the cinema stage.
 - **Browser Camera over HTTP**: Most mobile browsers restrict live `getUserMedia` camera streaming to `https://` origins. SmartX Cinema works around this cleanly by offering **Take QR Photo / Upload Image** (`<input type="file" capture="environment">`) decoded by ZXing on the Host, plus 6-digit **PIN Authentication**.
-- **Facebook Embed Synchronization**: Facebook's official Video Plugin iframe does not expose cross-origin JavaScript play/pause/seek telemetry, so remote synchronization is limited compared to YouTube's official IFrame Player API.
-- **Platform Restrictions**: Videos with embedding disabled by the creator, private videos, or age/login-gated content will display an explicit platform error rather than bypassing DRM or platform policies.
+- **Facebook Direct WebView Synchronization**: When Facebook disables official embedding (`X-Frame-Options: DENY` / creator restriction) and SmartX Cinema falls back to **Level 2 Direct Facebook Page Playback**, third-party browsers on the Viewer cannot frame regular Facebook pages or receive remote play/pause/seek telemetry, so SmartX Cinema displays an honest notice and an external browser link.
+- **Platform Restrictions**: Videos requiring private group membership, DRM-protected content, or account login cannot bypass platform security; SmartX Cinema never scrapes or downloads protected Facebook media streams.

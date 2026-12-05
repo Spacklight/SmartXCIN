@@ -1,9 +1,11 @@
 package com.smartx.cinema
 
+import com.smartx.cinema.player.CinemaDebugLog
 import com.smartx.cinema.player.VideoParseResult
 import com.smartx.cinema.player.VideoUrlParser
 import com.smartx.cinema.synchronization.VideoPlatform
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,22 +46,73 @@ class VideoUrlParserTest {
   }
 
   @Test
-  fun `parses facebook watch and reel urls with compatibility warning`() {
-    val watch = VideoUrlParser.parseFacebookUrl("https://www.facebook.com/watch/?v=10153231379946729")
-    assertTrue(watch is VideoParseResult.Valid)
-    val media = (watch as VideoParseResult.Valid).media
-    assertEquals(VideoPlatform.FACEBOOK, media.platform)
-    assertTrue(media.embedUrl.contains("https://www.facebook.com/plugins/video.php?href="))
-    assertNotNull(media.compatibilityWarning)
+  fun `parses all common facebook video url formats`() {
+    val urls =
+      listOf(
+        "https://facebook.com/watch/?v=10153231379946729",
+        "https://www.facebook.com/watch/?v=10153231379946729",
+        "https://facebook.com/nasa/videos/9876543210123",
+        "https://www.facebook.com/nasa/videos/9876543210123/?mibextid=rS40aB7S9Ucbxw6v",
+        "https://fb.watch/abcDEF1234/",
+        "https://www.facebook.com/reel/9876543210",
+        "https://www.facebook.com/share/v/15XyZ9AbCd/",
+        "https://www.facebook.com/video.php?v=10153231379946729",
+      )
 
-    val reel = VideoUrlParser.parseFacebookUrl("https://www.facebook.com/reel/9876543210")
-    assertTrue(reel is VideoParseResult.Valid)
+    urls.forEach { url ->
+      val res = VideoUrlParser.parseFacebookUrl(url)
+      assertTrue("Expected valid Facebook URL for $url", res is VideoParseResult.Valid)
+      val media = (res as VideoParseResult.Valid).media
+      assertEquals(VideoPlatform.FACEBOOK, media.platform)
+      assertEquals(url, media.originalUrl)
+      assertTrue(media.embedUrl.startsWith("https://www.facebook.com/plugins/video.php?href="))
+      assertNotNull(media.compatibilityWarning)
+    }
   }
 
   @Test
-  fun `rejects non facebook url`() {
-    val result = VideoUrlParser.parseFacebookUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-    assertTrue(result is VideoParseResult.Invalid)
+  fun `preserves original facebook url when canonicalized after redirect`() {
+    val original = "https://fb.watch/abc123XYZ/"
+    val redirected = "https://www.facebook.com/reel/555666777888?fbclid=IwAR012345"
+    val res = VideoUrlParser.parseFacebookUrl(redirected, preservedOriginalUrl = original)
+    assertTrue(res is VideoParseResult.Valid)
+    val media = (res as VideoParseResult.Valid).media
+    assertEquals(original, media.originalUrl)
+    assertEquals(redirected, media.resolvedUrl)
+    assertEquals("555666777888", media.videoId)
+    assertFalse(media.embedUrl.contains("fbclid"))
+  }
+
+  @Test
+  fun `rejects non facebook and non video facebook urls`() {
+    assertTrue(
+      VideoUrlParser.parseFacebookUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        is VideoParseResult.Invalid
+    )
+    assertTrue(
+      VideoUrlParser.parseFacebookUrl("https://www.facebook.com/zuck")
+        is VideoParseResult.Invalid
+    )
+    assertTrue(
+      VideoUrlParser.parseFacebookUrl("https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com")
+        is VideoParseResult.Invalid
+    )
+    assertTrue(
+      VideoUrlParser.parseFacebookUrl("ftp://www.facebook.com/watch/?v=123456")
+        is VideoParseResult.Invalid
+    )
+  }
+
+  @Test
+  fun `detects facebook login url and redacts sensitive tokens in debug logs`() {
+    assertTrue(VideoUrlParser.isFacebookLoginUrl("https://m.facebook.com/login.php?next=..."))
+    assertFalse(VideoUrlParser.isFacebookLoginUrl("https://www.facebook.com/watch/?v=12345"))
+
+    val redacted =
+      CinemaDebugLog.sanitize("Failed loading cookie c_user=100012345; xs=secret_abc; token=xyz")
+    assertFalse(redacted.contains("100012345"))
+    assertFalse(redacted.contains("secret_abc"))
+    assertTrue(redacted.contains("[REDACTED]"))
   }
 
   @Test

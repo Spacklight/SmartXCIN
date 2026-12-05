@@ -2,9 +2,15 @@ package com.smartx.cinema.player
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -12,23 +18,22 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import com.smartx.cinema.synchronization.CinemaJson
+import com.smartx.cinema.synchronization.FacebookPlaybackStage
 import com.smartx.cinema.synchronization.PlayerStatus
 import com.smartx.cinema.synchronization.SyncCoordinator
 import com.smartx.cinema.synchronization.VideoMedia
 import com.smartx.cinema.synchronization.VideoPlatform
 
-private const val HOST_APP_ORIGIN = "https://com.aistudio.smartxcinema.xkqvmw"
-
 class HostWebPlayerController {
   private var webView: WebView? = null
-  private var currentVideoKey: String? = null
+  private var currentLoadKey: String? = null
 
   internal fun attach(view: WebView) {
     webView = view
@@ -63,14 +68,14 @@ class HostWebPlayerController {
     }
   }
 
-  internal fun shouldLoad(videoKey: String): Boolean {
-    if (currentVideoKey == videoKey) return false
-    currentVideoKey = videoKey
+  internal fun shouldLoad(loadKey: String): Boolean {
+    if (currentLoadKey == loadKey) return false
+    currentLoadKey = loadKey
     return true
   }
 
   internal fun resetLoadedKey() {
-    currentVideoKey = null
+    currentLoadKey = null
   }
 }
 
@@ -117,6 +122,7 @@ private class SmartXHostJsBridge(
   fun onError(errorCode: Int) {
     mainHandler(
       Runnable {
+        CinemaDebugLog.w("YouTube JS bridge error code=$errorCode")
         val message = VideoUrlParser.mapYouTubeErrorCode(errorCode)
         syncCoordinator.onPlayerStatusChanged(PlayerStatus.ERROR, message)
       }
@@ -124,10 +130,48 @@ private class SmartXHostJsBridge(
   }
 
   @JavascriptInterface
-  fun onFacebookError(message: String) {
+  fun onFacebookApiReady(durationSec: Double) {
     mainHandler(
       Runnable {
-        syncCoordinator.onPlayerStatusChanged(PlayerStatus.ERROR, message)
+        CinemaDebugLog.d("Level 1 Facebook Embedded Video Player API ready (duration=$durationSec)")
+        syncCoordinator.onFacebookApiReady(durationSec)
+      }
+    )
+  }
+
+  @JavascriptInterface
+  fun onFacebookPlaybackEvent(eventName: String, positionSec: Double, durationSec: Double) {
+    mainHandler(
+      Runnable {
+        val status =
+          when (eventName) {
+            "PLAYING" -> PlayerStatus.PLAYING
+            "PAUSED" -> PlayerStatus.PAUSED
+            "BUFFERING" -> PlayerStatus.BUFFERING
+            "ENDED" -> PlayerStatus.ENDED
+            else -> PlayerStatus.READY
+          }
+        syncCoordinator.onPlayerProgress(positionSec, durationSec)
+        syncCoordinator.onPlayerStatusChanged(status)
+      }
+    )
+  }
+
+  @JavascriptInterface
+  fun onFacebookEmbedFailed(reason: String) {
+    mainHandler(
+      Runnable {
+        val state = syncCoordinator.playbackState.value
+        if (
+          state.currentVideo?.platform == VideoPlatform.FACEBOOK &&
+            state.facebookStage == FacebookPlaybackStage.OFFICIAL_EMBED
+        ) {
+          CinemaDebugLog.w("Level 1 Facebook embed failed: $reason; falling back to Level 2 direct WebView")
+          syncCoordinator.transitionFacebookStage(
+            stage = FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW,
+            notice = "$reason Switching to Direct Facebook Page Playback inside SmartX Cinema...",
+          )
+        }
       }
     )
   }
@@ -137,14 +181,21 @@ private class SmartXHostJsBridge(
 @Composable
 fun HostVideoWebView(
   video: VideoMedia?,
+  facebookStage: FacebookPlaybackStage,
+  playbackAttempt: Int,
   controller: HostWebPlayerController,
   syncCoordinator: SyncCoordinator,
   modifier: Modifier = Modifier,
 ) {
   val webViewRef = remember { arrayOfNulls<WebView>(1) }
+  val customViewHolder = remember { arrayOfNulls<View>(1) }
+  val customCallbackHolder = remember { arrayOfNulls<WebChromeClient.CustomViewCallback>(1) }
 
   DisposableEffect(Unit) {
     onDispose {
+      customCallbackHolder[0]?.onCustomViewHidden()
+      customCallbackHolder[0] = null
+      customViewHolder[0] = null
       controller.detach()
       controller.resetLoadedKey()
       webViewRef[0]?.apply {
@@ -159,260 +210,343 @@ fun HostVideoWebView(
   AndroidView(
     modifier = modifier,
     factory = { context: Context ->
-      WebView(context).apply {
-        setBackgroundColor(Color.parseColor("#090909"))
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-        settings.apply {
-          javaScriptEnabled = true
-          domStorageEnabled = true
-          mediaPlaybackRequiresUserGesture = false
-          mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-          loadWithOverviewMode = true
-          useWideViewPort = true
-          javaScriptCanOpenWindowsAutomatically = false
+      val rootContainer =
+        FrameLayout(context).apply {
+          setBackgroundColor(Color.parseColor("#090909"))
         }
-        webChromeClient = WebChromeClient()
-        webViewClient =
-          object : WebViewClient() {
-            override fun onReceivedError(
-              view: WebView?,
-              request: WebResourceRequest?,
-              error: WebResourceError?,
-            ) {
-              val url = request?.url?.toString() ?: ""
-              if (request?.isForMainFrame == true) {
-                syncCoordinator.onPlayerStatusChanged(
-                  PlayerStatus.ERROR,
-                  "Network error loading video player (${error?.description ?: "offline"}).",
+      val fullscreenContainer =
+        FrameLayout(context).apply {
+          setBackgroundColor(Color.BLACK)
+          visibility = View.GONE
+        }
+
+      val wv =
+        WebView(context).apply {
+          setBackgroundColor(Color.parseColor("#090909"))
+          CookieManager.getInstance().setAcceptCookie(true)
+          CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+          settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+          }
+
+          webChromeClient =
+            object : WebChromeClient() {
+              override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) {
+                  callback?.onCustomViewHidden()
+                  return
+                }
+                customCallbackHolder[0]?.onCustomViewHidden()
+                customViewHolder[0]?.let { fullscreenContainer.removeView(it) }
+                customViewHolder[0] = view
+                customCallbackHolder[0] = callback
+                fullscreenContainer.addView(
+                  view,
+                  FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                  ),
                 )
-              } else if (url.contains("facebook.com/plugins/video.php")) {
-                syncCoordinator.onPlayerStatusChanged(
-                  PlayerStatus.ERROR,
-                  "Facebook blocked embedding this video (${error?.description ?: "restricted"}).",
-                )
+                fullscreenContainer.visibility = View.VISIBLE
+                this@apply.visibility = View.GONE
+              }
+
+              override fun onHideCustomView() {
+                customViewHolder[0]?.let { fullscreenContainer.removeView(it) }
+                customViewHolder[0] = null
+                customCallbackHolder[0]?.onCustomViewHidden()
+                customCallbackHolder[0] = null
+                fullscreenContainer.visibility = View.GONE
+                this@apply.visibility = View.VISIBLE
+              }
+
+              override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                if (consoleMessage != null) {
+                  CinemaDebugLog.d(
+                    "WebViewConsole[${consoleMessage.messageLevel()}]: ${consoleMessage.message()}"
+                  )
+                }
+                return super.onConsoleMessage(consoleMessage)
               }
             }
 
-            override fun onReceivedHttpError(
-              view: WebView?,
-              request: WebResourceRequest?,
-              errorResponse: WebResourceResponse?,
-            ) {
-              val url = request?.url?.toString() ?: ""
-              val status = errorResponse?.statusCode ?: 0
-              if (url.contains("facebook.com/plugins/video.php") && status >= 400) {
-                syncCoordinator.onPlayerStatusChanged(
-                  PlayerStatus.ERROR,
-                  "Facebook refused to embed this video (HTTP $status). Ensure the video is public and allows embedding.",
-                )
+          webViewClient =
+            object : WebViewClient() {
+              override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?,
+              ): Boolean {
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase() ?: ""
+                if (scheme == "http" || scheme == "https") {
+                  return false
+                }
+                if (scheme == "intent") {
+                  val fallbackUrl =
+                    runCatching {
+                      Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                        .getStringExtra("browser_fallback_url")
+                    }.getOrNull()
+                  if (
+                    !fallbackUrl.isNullOrBlank() &&
+                      (fallbackUrl.startsWith("https://") || fallbackUrl.startsWith("http://"))
+                  ) {
+                    CinemaDebugLog.d("Loading intent browser_fallback_url inside WebView")
+                    view?.loadUrl(fallbackUrl)
+                  }
+                  return true
+                }
+                CinemaDebugLog.d("Blocked non-HTTP redirect scheme inside WebView: $scheme")
+                return true
+              }
+
+              override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                CookieManager.getInstance().flush()
+                val state = syncCoordinator.playbackState.value
+                val currentVideo = state.currentVideo ?: return
+                if (
+                  currentVideo.platform == VideoPlatform.FACEBOOK &&
+                    state.facebookStage == FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW
+                ) {
+                  val pageUrl = url ?: ""
+                  if (pageUrl == "about:blank") return
+                  val pageTitle = view?.title?.trim().orEmpty()
+                  if (
+                    pageTitle.isNotEmpty() &&
+                      !pageTitle.equals("Facebook", ignoreCase = true) &&
+                      !pageTitle.contains("Log in", ignoreCase = true)
+                  ) {
+                    syncCoordinator.updateTitleFromPlayer(pageTitle)
+                  }
+                  if (VideoUrlParser.isFacebookLoginUrl(pageUrl)) {
+                    CinemaDebugLog.d("Level 2 WebView landed on Facebook login page")
+                    syncCoordinator.setStatusNotice(
+                      "Facebook video requires authentication. Sign in below inside SmartX Cinema, or use Open in Browser."
+                    )
+                  } else if (state.status != PlayerStatus.ERROR) {
+                    syncCoordinator.onPlayerStatusChanged(PlayerStatus.READY)
+                  }
+                }
+              }
+
+              override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+              ) {
+                val url = request?.url?.toString() ?: ""
+                val isMain = request?.isForMainFrame == true
+                val code = error?.errorCode ?: 0
+                val desc = error?.description?.toString() ?: "connection error"
+                if (code == ERROR_UNSUPPORTED_SCHEME || desc.contains("ERR_ABORTED", ignoreCase = true)) {
+                  return
+                }
+                CinemaDebugLog.w("WebView error main=$isMain code=$code desc=$desc")
+
+                val state = syncCoordinator.playbackState.value
+                val currentVideo = state.currentVideo ?: return
+                if (currentVideo.platform == VideoPlatform.YOUTUBE) {
+                  if (isMain) {
+                    syncCoordinator.onPlayerStatusChanged(
+                      PlayerStatus.ERROR,
+                      "Network error loading video player ($desc).",
+                    )
+                  }
+                  return
+                }
+
+                when (state.facebookStage) {
+                  FacebookPlaybackStage.OFFICIAL_EMBED -> {
+                    if (
+                      isMain ||
+                        url.contains("facebook.com/plugins/video.php") ||
+                        url.contains("connect.facebook.net")
+                    ) {
+                      syncCoordinator.transitionFacebookStage(
+                        stage = FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW,
+                        notice =
+                          "Official Facebook embed unavailable ($desc). Switching to Direct Facebook Page Playback...",
+                      )
+                    }
+                  }
+                  FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW -> {
+                    if (isMain) {
+                      val friendly =
+                        if (
+                          code == ERROR_HOST_LOOKUP ||
+                            code == ERROR_CONNECT ||
+                            code == ERROR_TIMEOUT
+                        ) {
+                          "Network connection failed ($desc)."
+                        } else {
+                          "WebView playback failed ($desc)."
+                        }
+                      syncCoordinator.transitionFacebookStage(
+                        stage = FacebookPlaybackStage.EXTERNAL_FALLBACK,
+                        notice = "Browser fallback available.",
+                        errorMessage = friendly,
+                      )
+                    }
+                  }
+                  FacebookPlaybackStage.EXTERNAL_FALLBACK -> Unit
+                }
+              }
+
+              override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+              ) {
+                val url = request?.url?.toString() ?: ""
+                val status = errorResponse?.statusCode ?: 0
+                if (status < 400) return
+                val isMain = request?.isForMainFrame == true
+                CinemaDebugLog.w("WebView HTTP error main=$isMain status=$status")
+
+                val state = syncCoordinator.playbackState.value
+                if (state.currentVideo?.platform != VideoPlatform.FACEBOOK) return
+
+                when (state.facebookStage) {
+                  FacebookPlaybackStage.OFFICIAL_EMBED -> {
+                    if (
+                      url.contains("facebook.com/plugins/video.php") ||
+                        url.contains("connect.facebook.net")
+                    ) {
+                      syncCoordinator.transitionFacebookStage(
+                        stage = FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW,
+                        notice =
+                          "This video cannot be embedded (HTTP $status). Opening Direct Facebook Page Playback...",
+                      )
+                    }
+                  }
+                  FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW -> {
+                    if (isMain) {
+                      val msg =
+                        when (status) {
+                          404, 410 -> "Video is unavailable (HTTP $status)."
+                          401, 403 -> "Facebook video requires authentication or blocked playback (HTTP $status)."
+                          else -> "WebView playback failed (HTTP $status)."
+                        }
+                      syncCoordinator.transitionFacebookStage(
+                        stage = FacebookPlaybackStage.EXTERNAL_FALLBACK,
+                        notice = "Browser fallback available.",
+                        errorMessage = msg,
+                      )
+                    }
+                  }
+                  FacebookPlaybackStage.EXTERNAL_FALLBACK -> Unit
+                }
+              }
+
+              override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?,
+              ): Boolean {
+                val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                  detail?.didCrash() == true
+                } else {
+                  false
+                }
+                CinemaDebugLog.w("WebView render process gone didCrash=$crashed")
+                val state = syncCoordinator.playbackState.value
+                if (state.currentVideo?.platform == VideoPlatform.FACEBOOK) {
+                  syncCoordinator.transitionFacebookStage(
+                    stage = FacebookPlaybackStage.EXTERNAL_FALLBACK,
+                    notice = "Browser fallback available.",
+                    errorMessage = "WebView playback failed (renderer restarted). Retry or open in browser.",
+                  )
+                } else {
+                  syncCoordinator.onPlayerStatusChanged(
+                    PlayerStatus.ERROR,
+                    "Video player renderer stopped. Reload video to recover.",
+                  )
+                }
+                return true
               }
             }
-          }
-        addJavascriptInterface(
-          SmartXHostJsBridge(syncCoordinator) { post(it) },
-          "SmartXBridge",
-        )
-        controller.attach(this)
-        webViewRef[0] = this
-      }
+
+          addJavascriptInterface(
+            SmartXHostJsBridge(syncCoordinator) { post(it) },
+            "SmartXBridge",
+          )
+        }
+
+      rootContainer.addView(
+        wv,
+        FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT,
+        ),
+      )
+      rootContainer.addView(
+        fullscreenContainer,
+        FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT,
+        ),
+      )
+
+      controller.attach(wv)
+      webViewRef[0] = wv
+      rootContainer
     },
   )
 
-  LaunchedEffect(video?.platform, video?.videoId, video?.embedUrl) {
+  LaunchedEffect(
+    video?.platform,
+    video?.videoId,
+    video?.resolvedUrl,
+    video?.embedUrl,
+    facebookStage,
+    playbackAttempt,
+  ) {
     val wv = webViewRef[0] ?: return@LaunchedEffect
     if (video == null) {
       controller.resetLoadedKey()
       wv.loadUrl("about:blank")
       return@LaunchedEffect
     }
-    val key = "${video.platform}:${video.videoId}:${video.embedUrl}"
+    val key =
+      "${video.platform}:${video.videoId}:${video.resolvedUrl}:$facebookStage:$playbackAttempt"
     if (!controller.shouldLoad(key)) return@LaunchedEffect
 
     when (video.platform) {
       VideoPlatform.YOUTUBE -> {
+        CinemaDebugLog.d("Loading YouTube Host IFrame Player id=${video.videoId}")
         val html = buildYouTubeHostHtml(video.videoId)
         wv.loadDataWithBaseURL("$HOST_APP_ORIGIN/", html, "text/html", "utf-8", null)
       }
       VideoPlatform.FACEBOOK -> {
-        val html = buildFacebookHostHtml(video.originalUrl, video.embedUrl)
-        wv.loadDataWithBaseURL("$HOST_APP_ORIGIN/", html, "text/html", "utf-8", null)
-        syncCoordinator.onPlayerReady(0.0)
+        when (facebookStage) {
+          FacebookPlaybackStage.OFFICIAL_EMBED -> {
+            CinemaDebugLog.d("Level 1: Loading Meta Official Embedded Video Player")
+            val targetHref = video.resolvedUrl.ifBlank { video.originalUrl }
+            val html = buildFacebookHostHtml(targetHref)
+            wv.loadDataWithBaseURL("$HOST_APP_ORIGIN/", html, "text/html", "utf-8", null)
+          }
+          FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW -> {
+            val directTarget = video.resolvedUrl.ifBlank { video.originalUrl }
+            CinemaDebugLog.d("Level 2: Loading direct Facebook page inside Host WebView")
+            wv.loadUrl(directTarget)
+          }
+          FacebookPlaybackStage.EXTERNAL_FALLBACK -> {
+            CinemaDebugLog.d("Level 3: Showing external browser fallback UI")
+            wv.stopLoading()
+            wv.loadUrl("about:blank")
+          }
+        }
       }
     }
   }
-}
-
-private fun buildYouTubeHostHtml(videoId: String): String {
-  val safeId = CinemaJson.quote(videoId)
-  val safeOrigin = CinemaJson.quote(HOST_APP_ORIGIN)
-  return """
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-      <meta name="referrer" content="strict-origin-when-cross-origin" />
-      <style>
-        html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #090909; overflow: hidden; }
-        #player { width: 100%; height: 100%; }
-      </style>
-    </head>
-    <body>
-      <div id="player"></div>
-      <script>
-        var player = null;
-        var progressTimer = null;
-
-        function startProgressTimer() {
-          if (progressTimer) clearInterval(progressTimer);
-          progressTimer = setInterval(function() {
-            if (player && typeof player.getCurrentTime === 'function') {
-              var t = player.getCurrentTime() || 0;
-              var d = player.getDuration() || 0;
-              SmartXBridge.onProgress(t, d);
-            }
-          }, 1000);
-        }
-
-        window.smartxPlay = function() { if (player && player.playVideo) player.playVideo(); };
-        window.smartxPause = function() { if (player && player.pauseVideo) player.pauseVideo(); };
-        window.smartxSeek = function(sec) { if (player && player.seekTo) player.seekTo(sec, true); };
-        window.smartxSetVolume = function(vol, muted) {
-          if (!player) return;
-          if (muted) { player.mute(); } else { player.unMute(); player.setVolume(vol); }
-        };
-
-        var tag = document.createElement('script');
-        tag.src = 'https://www.youtube.com/iframe_api';
-        tag.onerror = function() { SmartXBridge.onError(5); };
-        document.head.appendChild(tag);
-
-        function onYouTubeIframeAPIReady() {
-          player = new YT.Player('player', {
-            videoId: $safeId,
-            playerVars: {
-              autoplay: 0,
-              controls: 1,
-              rel: 0,
-              modestbranding: 1,
-              playsinline: 1,
-              enablejsapi: 1,
-              origin: $safeOrigin
-            },
-            events: {
-              onReady: function(ev) {
-                var iframe = ev.target.getIframe ? ev.target.getIframe() : null;
-                if (iframe) iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-                var d = ev.target.getDuration() || 0;
-                var data = ev.target.getVideoData ? ev.target.getVideoData() : null;
-                if (data && data.title) SmartXBridge.onTitle(data.title);
-                SmartXBridge.onReady(d);
-                startProgressTimer();
-              },
-              onStateChange: function(ev) {
-                var t = ev.target.getCurrentTime ? ev.target.getCurrentTime() : 0;
-                var d = ev.target.getDuration ? ev.target.getDuration() : 0;
-                var data = ev.target.getVideoData ? ev.target.getVideoData() : null;
-                if (data && data.title) SmartXBridge.onTitle(data.title);
-                SmartXBridge.onStateChange(ev.data, t, d);
-              },
-              onError: function(ev) {
-                SmartXBridge.onError(ev.data || 150);
-              }
-            }
-          });
-        }
-      </script>
-    </body>
-    </html>
-  """.trimIndent()
-}
-
-private fun buildFacebookHostHtml(originalUrl: String, embedUrl: String): String {
-  val safeHref = CinemaJson.quote(originalUrl)
-  val safeEmbed = CinemaJson.quote(embedUrl)
-  return """
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-      <meta name="referrer" content="strict-origin-when-cross-origin" />
-      <style>
-        html, body {
-          margin: 0; padding: 0; width: 100%; height: 100%;
-          background: #090909; color: #FFFFFF;
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          overflow: hidden; display: flex; align-items: center; justify-content: center;
-        }
-        #fb-wrap { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #090909; }
-        .fb-video, iframe { width: 100% !important; height: 100% !important; border: 0; background: #090909; }
-        #fb-fallback {
-          display: none; position: absolute; inset: 0; background: #090909;
-          flex-direction: column; align-items: center; justify-content: center;
-          padding: 20px; text-align: center;
-        }
-        #fb-fallback h3 { margin: 0 0 8px 0; font-size: 16px; color: #EF4444; }
-        #fb-fallback p { margin: 0; font-size: 13px; color: #A1A1AA; line-height: 1.4; max-width: 340px; }
-      </style>
-    </head>
-    <body>
-      <div id="fb-root"></div>
-      <div id="fb-wrap">
-        <div id="fb-xfbml-target" class="fb-video" data-allowfullscreen="true" data-autoplay="false" data-show-text="false"></div>
-      </div>
-      <div id="fb-fallback">
-        <h3>Facebook Embed Unavailable</h3>
-        <p>Facebook blocked embedding for this link. Only public Facebook videos and reels with embedding enabled by the creator can play in an embed.</p>
-      </div>
-      <script>
-        var target = document.getElementById('fb-xfbml-target');
-        target.setAttribute('data-href', $safeHref);
-        var rendered = false;
-
-        function mountFallbackIframe() {
-          if (rendered) return;
-          var wrap = document.getElementById('fb-wrap');
-          wrap.innerHTML = '';
-          var iframe = document.createElement('iframe');
-          iframe.src = $safeEmbed;
-          iframe.setAttribute('allow', 'autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share; fullscreen');
-          iframe.setAttribute('allowfullscreen', 'true');
-          iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-          iframe.onload = function() {
-            rendered = true;
-          };
-          iframe.onerror = function() {
-            document.getElementById('fb-fallback').style.display = 'flex';
-            SmartXBridge.onFacebookError('Facebook blocked embedding for this video.');
-          };
-          wrap.appendChild(iframe);
-        }
-
-        window.fbAsyncInit = function() {
-          if (window.FB) {
-            FB.Event.subscribe('xfbml.render', function() {
-              rendered = true;
-            });
-            FB.XFBML.parse(document.getElementById('fb-wrap'));
-          }
-        };
-
-        var js = document.createElement('script');
-        js.async = true;
-        js.defer = true;
-        js.crossOrigin = 'anonymous';
-        js.src = 'https://connect.facebook.net/en_US/sdk.js#xfbml=1&version=v21.0';
-        js.onerror = mountFallbackIframe;
-        document.head.appendChild(js);
-
-        setTimeout(function() {
-          var hasIframe = document.querySelector('#fb-wrap iframe');
-          if (!hasIframe) {
-            mountFallbackIframe();
-          }
-        }, 3500);
-      </script>
-    </body>
-    </html>
-  """.trimIndent()
 }

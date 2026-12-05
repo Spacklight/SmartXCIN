@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.smartx.cinema.SmartXCinemaApp
 import com.smartx.cinema.network.NetworkStatus
+import com.smartx.cinema.player.CinemaDebugLog
 import com.smartx.cinema.player.RecentVideoEntry
 import com.smartx.cinema.player.VideoParseResult
 import com.smartx.cinema.player.VideoUrlParser
@@ -173,18 +174,47 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
       is VideoParseResult.Valid -> {
         viewModelScope.launch {
           val canonicalUrl = VideoUrlParser.resolveFacebookCanonicalUrl(raw)
-          val resolved = VideoUrlParser.parseFacebookUrl(canonicalUrl)
+          val resolved =
+            VideoUrlParser.parseFacebookUrl(
+              rawInput = canonicalUrl,
+              preservedOriginalUrl = initial.media.originalUrl,
+            )
           val media = (resolved as? VideoParseResult.Valid)?.media ?: initial.media
+          loadMedia(media)
+          onLoaded()
+
+          // Non-blocking framing header check: if Meta explicitly forbids iframe framing
+          // (X-Frame-Options: DENY/SAMEORIGIN or frame-ancestors 'none'/'self'), skip waiting for
+          // Level 1 SDK timeout and switch immediately to Level 2 Direct Facebook Page Playback.
           val blockedReason = VideoUrlParser.checkFacebookEmbedAvailability(media.embedUrl)
-          if (blockedReason != null) {
-            formState.update { it.copy(urlErrorMessage = blockedReason) }
-          } else {
-            loadMedia(media)
-            onLoaded()
+          val current = hostManager.syncCoordinator.playbackState.value
+          if (
+            blockedReason != null &&
+              current.currentVideo?.originalUrl == media.originalUrl &&
+              current.facebookStage == com.smartx.cinema.synchronization.FacebookPlaybackStage.OFFICIAL_EMBED &&
+              !current.facebookApiConnected
+          ) {
+            CinemaDebugLog.w("Level 1 embed preflight blocked ($blockedReason); transitioning to Level 2 direct WebView")
+            hostManager.syncCoordinator.transitionFacebookStage(
+              stage = com.smartx.cinema.synchronization.FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW,
+              notice = "$blockedReason Opening direct Facebook page inside SmartX Cinema...",
+            )
           }
         }
       }
     }
+  }
+
+  fun retryFacebookPlayback() {
+    hostManager.playerController.resetLoadedKey()
+    hostManager.syncCoordinator.retryFacebookPlayback()
+  }
+
+  fun switchToDirectFacebookPlayback() {
+    hostManager.syncCoordinator.transitionFacebookStage(
+      stage = com.smartx.cinema.synchronization.FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW,
+      notice = "Switched to Direct Facebook Page Playback inside SmartX Cinema.",
+    )
   }
 
   fun loadBrowserDetectedVideo(onLoaded: () -> Unit) {
@@ -204,18 +234,20 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun loadRecentVideo(entry: RecentVideoEntry, onLoaded: () -> Unit) {
-    val result =
-      when (entry.platform) {
-        com.smartx.cinema.synchronization.VideoPlatform.YOUTUBE ->
-          VideoUrlParser.parseYouTubeUrl(entry.url)
-        com.smartx.cinema.synchronization.VideoPlatform.FACEBOOK ->
-          VideoUrlParser.parseFacebookUrl(entry.url)
+    when (entry.platform) {
+      com.smartx.cinema.synchronization.VideoPlatform.YOUTUBE -> {
+        val result = VideoUrlParser.parseYouTubeUrl(entry.url)
+        if (result is VideoParseResult.Valid) {
+          val media =
+            if (entry.title.isNotBlank()) result.media.copy(title = entry.title) else result.media
+          loadMedia(media)
+          onLoaded()
+        }
       }
-    if (result is VideoParseResult.Valid) {
-      val media =
-        if (entry.title.isNotBlank()) result.media.copy(title = entry.title) else result.media
-      loadMedia(media)
-      onLoaded()
+      com.smartx.cinema.synchronization.VideoPlatform.FACEBOOK -> {
+        formState.update { it.copy(facebookUrlInput = entry.url, urlErrorMessage = null) }
+        submitFacebookUrl(onLoaded)
+      }
     }
   }
 

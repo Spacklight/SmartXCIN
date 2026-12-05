@@ -215,7 +215,7 @@ fun SourcesScreen(
               Spacer(modifier = Modifier.height(6.dp))
               Text(
                 text =
-                  "Uses Facebook's official Video Plugin embed for public videos and reels. Private or login-gated videos cannot be embedded.",
+                  "Supports watch/?v=, username/videos/id, reel/, share/v/, and fb.watch links. SmartX Cinema first tries Meta's official Embedded Video Player, then falls back to Direct Facebook Page Playback in WebView or an external browser.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = CinemaTextSecondary,
               )
@@ -270,7 +270,7 @@ fun SourcesScreen(
                 )
                 Text(
                   text =
-                    "Note: Facebook does not expose cross-origin play/pause/seek APIs on embedded videos. Both Host and Viewer load the official embed.",
+                    "Note: Synchronized play/pause/seek works when Facebook's official Embedded Video Player API connects. If a video requires Direct Page View or external browser fallback, remote sync is unavailable.",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )

@@ -5,9 +5,16 @@ enum class VideoPlatform {
   FACEBOOK,
 }
 
+enum class FacebookPlaybackStage {
+  OFFICIAL_EMBED,
+  DIRECT_PAGE_WEBVIEW,
+  EXTERNAL_FALLBACK,
+}
+
 data class VideoMedia(
   val platform: VideoPlatform,
   val originalUrl: String,
+  val resolvedUrl: String = originalUrl,
   val videoId: String,
   val embedUrl: String,
   val title: String,
@@ -41,7 +48,9 @@ data class SyncMessage(
   val platform: VideoPlatform? = null,
   val videoId: String = "",
   val originalUrl: String = "",
+  val resolvedUrl: String = "",
   val embedUrl: String = "",
+  val playbackMode: String = "",
   val title: String = "",
   val positionSec: Double = 0.0,
   val durationSec: Double = 0.0,
@@ -57,7 +66,9 @@ data class SyncMessage(
       "platform" to (platform?.name ?: ""),
       "videoId" to videoId,
       "originalUrl" to originalUrl,
+      "resolvedUrl" to resolvedUrl,
       "embedUrl" to embedUrl,
+      "playbackMode" to playbackMode,
       "title" to title,
       "positionSec" to positionSec,
       "durationSec" to durationSec,
@@ -78,6 +89,10 @@ data class HostPlaybackState(
   val volume: Int = 100,
   val isMuted: Boolean = false,
   val errorMessage: String? = null,
+  val statusNotice: String? = null,
+  val facebookStage: FacebookPlaybackStage = FacebookPlaybackStage.OFFICIAL_EMBED,
+  val facebookApiConnected: Boolean = false,
+  val playbackAttempt: Int = 0,
 ) {
   val isPlaying: Boolean
     get() = status == PlayerStatus.PLAYING

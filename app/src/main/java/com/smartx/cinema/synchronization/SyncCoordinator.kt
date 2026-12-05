@@ -22,14 +22,24 @@ class SyncCoordinator {
   private var lastHeartbeatAtMs: Long = 0L
 
   fun loadVideo(video: VideoMedia) {
-    val hadPrevious = _playbackState.value.currentVideo != null
+    val prev = _playbackState.value
+    val hadPrevious = prev.currentVideo != null
     _playbackState.value =
-      _playbackState.value.copy(
+      prev.copy(
         currentVideo = video,
         status = PlayerStatus.LOADING,
         positionSec = 0.0,
         durationSec = 0.0,
         errorMessage = null,
+        statusNotice =
+          if (video.platform == VideoPlatform.FACEBOOK) {
+            "Facebook video is loading via official embed..."
+          } else {
+            null
+          },
+        facebookStage = FacebookPlaybackStage.OFFICIAL_EMBED,
+        facebookApiConnected = false,
+        playbackAttempt = prev.playbackAttempt + 1,
       )
     val eventType = if (hadPrevious) SyncEventType.VIDEO_CHANGED else SyncEventType.VIDEO_LOADED
     emitSync(eventType)
@@ -87,6 +97,84 @@ class SyncCoordinator {
       )
   }
 
+  fun onFacebookApiReady(durationSec: Double) {
+    val current = _playbackState.value
+    if (current.currentVideo?.platform != VideoPlatform.FACEBOOK) return
+    _playbackState.value =
+      current.copy(
+        status = PlayerStatus.READY,
+        durationSec = durationSec.coerceAtLeast(0.0),
+        facebookStage = FacebookPlaybackStage.OFFICIAL_EMBED,
+        facebookApiConnected = true,
+        statusNotice = "Facebook Embedded Player connected with synchronized playback controls.",
+        errorMessage = null,
+      )
+  }
+
+  fun transitionFacebookStage(
+    stage: FacebookPlaybackStage,
+    notice: String? = null,
+    errorMessage: String? = null,
+  ) {
+    val current = _playbackState.value
+    if (current.currentVideo?.platform != VideoPlatform.FACEBOOK) return
+    if (current.facebookStage == stage && errorMessage == null && notice == current.statusNotice) {
+      return
+    }
+    val nextStatus =
+      when (stage) {
+        FacebookPlaybackStage.OFFICIAL_EMBED -> PlayerStatus.LOADING
+        FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW -> PlayerStatus.LOADING
+        FacebookPlaybackStage.EXTERNAL_FALLBACK -> PlayerStatus.ERROR
+      }
+    val warningText =
+      when (stage) {
+        FacebookPlaybackStage.OFFICIAL_EMBED -> current.currentVideo.compatibilityWarning
+        FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW ->
+          "Direct Facebook Page Playback active inside Host WebView. Facebook does not provide remote sync controls for full web pages."
+        FacebookPlaybackStage.EXTERNAL_FALLBACK ->
+          "External playback opens outside SmartX Cinema and does not support SmartX Cinema's synchronized playback controls."
+      }
+    val updatedVideo = current.currentVideo.copy(compatibilityWarning = warningText)
+    _playbackState.value =
+      current.copy(
+        currentVideo = updatedVideo,
+        status = nextStatus,
+        facebookStage = stage,
+        facebookApiConnected =
+          if (stage == FacebookPlaybackStage.OFFICIAL_EMBED) current.facebookApiConnected else false,
+        statusNotice = notice,
+        errorMessage = errorMessage,
+        playbackAttempt = current.playbackAttempt + 1,
+      )
+    emitSync(SyncEventType.VIDEO_CHANGED)
+  }
+
+  fun retryFacebookPlayback() {
+    val current = _playbackState.value
+    val video = current.currentVideo ?: return
+    if (video.platform != VideoPlatform.FACEBOOK) return
+    _playbackState.value =
+      current.copy(
+        currentVideo =
+          video.copy(
+            compatibilityWarning =
+              "SmartX Cinema tries Meta's official Embedded Video Player first and falls back to Direct Facebook Page Playback if embedding is blocked."
+          ),
+        status = PlayerStatus.LOADING,
+        facebookStage = FacebookPlaybackStage.OFFICIAL_EMBED,
+        facebookApiConnected = false,
+        statusNotice = "Retrying Facebook video inside SmartX Cinema...",
+        errorMessage = null,
+        playbackAttempt = current.playbackAttempt + 1,
+      )
+    emitSync(SyncEventType.VIDEO_CHANGED)
+  }
+
+  fun setStatusNotice(notice: String?) {
+    _playbackState.value = _playbackState.value.copy(statusNotice = notice)
+  }
+
   fun onPlayerProgress(positionSec: Double, durationSec: Double) {
     val current = _playbackState.value
     _playbackState.value =
@@ -104,7 +192,18 @@ class SyncCoordinator {
   fun onPlayerStatusChanged(status: PlayerStatus, errorMessage: String? = null) {
     val prev = _playbackState.value.status
     _playbackState.value =
-      _playbackState.value.copy(status = status, errorMessage = errorMessage)
+      _playbackState.value.copy(
+        status = status,
+        errorMessage = errorMessage,
+        statusNotice =
+          if (status == PlayerStatus.READY && _playbackState.value.facebookStage == FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW && _playbackState.value.statusNotice?.contains("authentication", ignoreCase = true) != true) {
+            "Playing direct Facebook page in Host WebView. Tap play inside the page if needed."
+          } else if (status == PlayerStatus.PLAYING) {
+            null
+          } else {
+            _playbackState.value.statusNotice
+          },
+      )
     if (status == PlayerStatus.PLAYING && prev != PlayerStatus.PLAYING) {
       emitSync(SyncEventType.PLAY)
     } else if (status == PlayerStatus.PAUSED && prev == PlayerStatus.PLAYING) {
@@ -131,7 +230,9 @@ class SyncCoordinator {
       platform = video.platform,
       videoId = video.videoId,
       originalUrl = video.originalUrl,
+      resolvedUrl = video.resolvedUrl,
       embedUrl = video.embedUrl,
+      playbackMode = resolvePlaybackMode(state),
       title = video.title,
       positionSec = state.positionSec,
       durationSec = state.durationSec,
@@ -143,6 +244,19 @@ class SyncCoordinator {
     )
   }
 
+  private fun resolvePlaybackMode(state: HostPlaybackState): String {
+    val video = state.currentVideo ?: return ""
+    return when (video.platform) {
+      VideoPlatform.YOUTUBE -> "YOUTUBE"
+      VideoPlatform.FACEBOOK ->
+        when (state.facebookStage) {
+          FacebookPlaybackStage.OFFICIAL_EMBED -> "FACEBOOK_EMBED"
+          FacebookPlaybackStage.DIRECT_PAGE_WEBVIEW -> "FACEBOOK_DIRECT_WEBVIEW"
+          FacebookPlaybackStage.EXTERNAL_FALLBACK -> "FACEBOOK_EXTERNAL_FALLBACK"
+        }
+    }
+  }
+
   private fun emitSync(type: SyncEventType) {
     val state = _playbackState.value
     val video = state.currentVideo
@@ -152,7 +266,9 @@ class SyncCoordinator {
         platform = video?.platform,
         videoId = video?.videoId ?: "",
         originalUrl = video?.originalUrl ?: "",
+        resolvedUrl = video?.resolvedUrl ?: "",
         embedUrl = video?.embedUrl ?: "",
+        playbackMode = resolvePlaybackMode(state),
         title = video?.title ?: "",
         positionSec = state.positionSec,
         durationSec = state.durationSec,
